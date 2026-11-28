@@ -15,104 +15,33 @@ Usage:  python filtering.py 10115 "ich brauche eine dusche"
 
 import math
 import re
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import requests
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
 
-# ---------------------------------------------------------------------------
-# Categories: keywords (what users write) -> OSM tags (where it is mapped)
-# The keywords stay German because they are matched against German user input.
-# Extend this list freely without touching the rest of the code.
-# ---------------------------------------------------------------------------
-CATEGORIES = {
-    "Food": {
-        "keywords": ["essen", "hunger", "tafel", "suppenküche", "lebensmittel",
-                         "mahlzeit", "foodsharing", "frühstück", "mittagessen"],
-        "tags": ['["social_facility"="food_bank"]', '["social_facility"="soup_kitchen"]',
-                 '["amenity"="food_sharing"]'],
-    },
-    "Place to sleep": {
-        "keywords": ["schlafen", "schlafplatz", "übernachtung", "notunterkunft",
-                         "bett", "obdach", "wohnungslos", "obdachlos", "unterkunft"],
-        "tags": ['["social_facility"="shelter"]'],
-    },
-    "Clothing": {
-        "keywords": ["kleidung", "kleider", "jacke", "schuhe", "kleiderkammer",
-                         "schlafsack", "decke"],
-        "tags": ['["social_facility"="clothing_bank"]', '["amenity"="give_box"]'],
-    },
-    "Showers": {
-        "keywords": ["dusche", "duschen", "waschen", "hygiene"],
-        "tags": ['["amenity"="shower"]'],
-    },
-    "Toilets": {
-        "keywords": ["toilette", "klo", "wc"],
-        "tags": ['["amenity"="toilets"]'],
-    },
-    "Drinking water": {
-        "keywords": ["wasser", "trinkwasser", "durst", "trinken"],
-        "tags": ['["amenity"="drinking_water"]'],
-    },
-    "Vet": {
-        "keywords": ["tierarzt", "hund", "katze", "haustier"],
-        "tags": ['["amenity"="veterinary"]'],
-    },
-    "Doctor": {
-        "keywords": ["arzt", "ärztin", "krank", "medizin", "verletzt",
-                         "schmerzen", "praxis"],
-        "tags": ['["amenity"="doctors"]', '["amenity"="clinic"]',
-                 '["healthcare"="doctor"]'],
-    },
-    "Pharmacy": {
-        "keywords": ["apotheke", "medikament", "tabletten"],
-        "tags": ['["amenity"="pharmacy"]'],
-    },
-    "Counselling": {
-        "keywords": ["beratung", "hilfe", "sozialberatung", "anlaufstelle",
-                         "rechtsberatung", "anwalt", "recht", "schulden",
-                         "schuldnerberatung", "psychisch", "sucht"],
-        "tags": ['["social_facility"="outreach"]', '["healthcare"="counselling"]',
-                 '["office"="lawyer"]'],
-    },
-    "Internet/Power": {
-        "keywords": ["wlan", "internet", "handy laden", "strom", "steckdose",
-                         "computer"],
-        "tags": ['["amenity"="library"]', '["internet_access"="wlan"]["internet_access:fee"="no"]'],
-    },
-    "Police/Emergency": {
-        "keywords": ["polizei", "gewalt", "bedroht", "angst", "notfall"],
-        "tags": ['["amenity"="police"]'],
-    },
-}
-
-# German filler words that don't help in the general search
-STOP_WORDS = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
-                "gibt", "es", "kostenlos", "kostenlose", "kostenlosen", "hilfe", "mit",
-                "für", "in", "der", "die", "das", "nähe", "mir", "mein", "meine", "und",
-                "kann", "zum", "zur", "wer", "hat", "kostenloses",
-                "ist", "sind", "habe", "keine", "kein", "heute", "nacht"}
+# All words (category keywords, OSM tags, stop words) live in common/keywords.py, shared with the bots.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root
+from common.keywords import CATEGORIES, category_of  # noqa: E402
+from common.keywords import STOP_WORDS_DE as STOP_WORDS  # noqa: E402,F401  (used by filtering.py)
 
 
 def detect_category(text):
     """Step 1: free text -> known category (or None).
+    Same matching as the bots (common/keywords.py): whole words, so "bed" doesn't match "bedroht".
     On a tie, the category listed first wins."""
-    text = text.lower()
-    hits = {}
-    for name, cat in CATEGORIES.items():
-        score = sum(1 for w in cat["keywords"] if w in text)
-        if score:
-            hits[name] = score
-    return max(hits, key=hits.get) if hits else None
+    return category_of(text)
 
 
 def overpass(filters, lat, lon, radius_m):
     parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
     query = f"[out:json][timeout:25];({parts});out center tags;"
     r = requests.post("https://overpass-api.de/api/interpreter",
-                      data={"data": query}, headers=HEADERS, timeout=30)
+                      data={"data": query}, headers=HEADERS, timeout=120)
     r.raise_for_status()
     return r.json()["elements"]
 

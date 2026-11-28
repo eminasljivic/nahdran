@@ -1,16 +1,9 @@
-"""All words the bot reacts to – one table for every category, German + English.
+"""All categories and words the bot reacts to – one table, German + English.
 
-The same keywords are used for people looking for help ("ich suche einen Schlafplatz", "I need food")
-and for providers picking what they offer ("bett", "food").
-The German keywords in scrape/search.py (the team's list) are included automatically –
-add words there or in WORDS below.
+Used for people looking for help ("ich suche einen Schlafplatz", "I need food"),
+for providers picking what they offer ("bett", "food") and by the map search in scrape/search.py.
 """
 import re
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrape"))
-from search import CATEGORIES as SEARCH_CATEGORIES  # noqa: E402
 
 # Short answers (compared with the whole message, lowercased)
 GREETINGS = {"hi", "hallo", "hello", "hey", "servus", "moin", "start", "/start", "help", "hilfe", "?"}
@@ -18,43 +11,85 @@ CANCEL = {"abbrechen", "cancel", "stop", "nein", "no"}
 YES = {"ja", "yes", "j", "y"}
 POST = {"angebot", "angebot melden", "melden", "offer", "post offer"}
 
-# search category (key in scrape/search.py) -> German name, provider category, extra words (any language)
+# ---------------------------------------------------------------------------
+# Categories – used by the map search (scrape/search.py) and by the bots.
+#   de:       German display name
+#   provider: provider category for offers (bed, food, …), if any
+#   keywords: what people write, German + English (whole words, common endings allowed)
+#   tags:     OpenStreetMap tags where such places are mapped
+# On a tie the category listed first wins. Extend freely; nothing else needs to change.
+# ---------------------------------------------------------------------------
 CATEGORIES = {
-    "Place to sleep": {
-        "de": "Schlafplatz", "provider": "bed",
-        "words": ["betten", "schlafplätze", "pennen", "sleep", "bed", "beds", "shelter", "homeless", "overnight"],
-    },
     "Food": {
         "de": "Essen", "provider": "food",
-        "words": ["suppe", "food", "hungry", "eat", "meal", "soup", "breakfast", "lunch", "dinner"],
+        "keywords": ["essen", "hunger", "tafel", "suppenküche", "lebensmittel", "mahlzeit", "foodsharing",
+                     "frühstück", "mittagessen", "suppe", "food", "hungry", "eat", "meal", "soup",
+                     "breakfast", "lunch", "dinner"],
+        "tags": ['["social_facility"="food_bank"]', '["social_facility"="soup_kitchen"]',
+                 '["amenity"="food_sharing"]'],
+    },
+    "Place to sleep": {
+        "de": "Schlafplatz", "provider": "bed",
+        "keywords": ["schlafen", "schlafplatz", "übernachtung", "notunterkunft", "bett", "obdach",
+                     "wohnungslos", "obdachlos", "unterkunft", "betten", "schlafplätze", "pennen", "sleep",
+                     "bed", "beds", "shelter", "homeless", "overnight"],
+        "tags": ['["social_facility"="shelter"]'],
     },
     "Clothing": {
         "de": "Kleidung", "provider": "clothes",
-        "words": ["jacken", "clothes", "clothing", "jacket", "coat", "shoes", "sleeping bag", "blanket"],
+        "keywords": ["kleidung", "kleider", "jacke", "schuhe", "kleiderkammer", "schlafsack", "decke",
+                     "jacken", "clothes", "clothing", "jacket", "coat", "shoes", "sleeping bag", "blanket"],
+        "tags": ['["social_facility"="clothing_bank"]', '["amenity"="give_box"]'],
     },
     "Showers": {
         "de": "Duschen", "provider": "hygiene",
-        "words": ["shower", "showers", "wash", "hygiene"],
+        "keywords": ["dusche", "duschen", "waschen", "hygiene", "shower", "showers", "wash"],
+        "tags": ['["amenity"="shower"]'],
     },
-    "Toilets": {"de": "Toiletten", "words": ["toilet", "toilets", "restroom", "bathroom"]},
-    "Drinking water": {"de": "Trinkwasser", "words": ["water", "thirsty", "drink"]},
-    "Vet": {"de": "Tierarzt", "words": ["vet", "dog", "cat", "pet"]},
+    "Toilets": {
+        "de": "Toiletten",
+        "keywords": ["toilette", "klo", "wc", "toilet", "toilets", "restroom", "bathroom"],
+        "tags": ['["amenity"="toilets"]'],
+    },
+    "Drinking water": {
+        "de": "Trinkwasser",
+        "keywords": ["wasser", "trinkwasser", "durst", "trinken", "water", "thirsty", "drink"],
+        "tags": ['["amenity"="drinking_water"]'],
+    },
+    "Vet": {
+        "de": "Tierarzt",
+        "keywords": ["tierarzt", "hund", "katze", "haustier", "vet", "dog", "cat", "pet"],
+        "tags": ['["amenity"="veterinary"]'],
+    },
     "Doctor": {
         "de": "Arzt", "provider": "medical",
-        "words": ["doctor", "sick", "ill", "injured", "hurt", "pain", "medical"],
+        "keywords": ["arzt", "ärztin", "krank", "medizin", "verletzt", "schmerzen", "praxis", "doctor",
+                     "sick", "ill", "injured", "hurt", "pain", "medical"],
+        "tags": ['["amenity"="doctors"]', '["amenity"="clinic"]', '["healthcare"="doctor"]'],
     },
     "Pharmacy": {
         "de": "Apotheke", "provider": "medical",
-        "words": ["pharmacy", "medicine", "medication", "pills"],
+        "keywords": ["apotheke", "medikament", "tabletten", "pharmacy", "medicine", "medication", "pills"],
+        "tags": ['["amenity"="pharmacy"]'],
     },
     "Counselling": {
         "de": "Beratung",
-        "words": ["advice", "counselling", "counseling", "lawyer", "legal", "debt", "addiction"],
+        "keywords": ["beratung", "hilfe", "sozialberatung", "anlaufstelle", "rechtsberatung", "anwalt",
+                     "recht", "schulden", "schuldnerberatung", "psychisch", "sucht", "advice",
+                     "counselling", "counseling", "lawyer", "legal", "debt", "addiction"],
+        "tags": ['["social_facility"="outreach"]', '["healthcare"="counselling"]', '["office"="lawyer"]'],
     },
-    "Internet/Power": {"de": "Internet/Strom", "words": ["wifi", "internet", "charge", "charging", "power", "socket"]},
+    "Internet/Power": {
+        "de": "Internet/Strom",
+        "keywords": ["wlan", "internet", "handy laden", "strom", "steckdose", "computer", "wifi", "charge",
+                     "charging", "power", "socket"],
+        "tags": ['["amenity"="library"]', '["internet_access"="wlan"]["internet_access:fee"="no"]'],
+    },
     "Police/Emergency": {
         "de": "Polizei/Notfall",
-        "words": ["police", "violence", "threatened", "danger", "emergency"],
+        "keywords": ["polizei", "gewalt", "bedroht", "angst", "notfall", "police", "violence",
+                     "threatened", "danger", "emergency"],
+        "tags": ['["amenity"="police"]'],
     },
 }
 
@@ -62,15 +97,18 @@ CATEGORIES = {
 PROVIDER_CATEGORIES = ["bed", "food", "clothes", "hygiene", "medical", "other"]
 OTHER_WORDS = {"sonstiges", "anderes", "other"}
 
-# English filler words, removed before the free-text map search (search.py has the German ones)
+# Filler words that don't help in the free-text map search
+STOP_WORDS_DE = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
+                 "gibt", "es", "kostenlos", "kostenlose", "kostenlosen", "hilfe", "mit",
+                 "für", "in", "der", "die", "das", "nähe", "mir", "mein", "meine", "und",
+                 "kann", "zum", "zur", "wer", "hat", "kostenloses",
+                 "ist", "sind", "habe", "keine", "kein", "heute", "nacht"}
 STOP_WORDS_EN = {"need", "looking", "for", "the", "where", "can", "find", "some", "please", "near", "free",
                  "help", "and", "with", "tonight", "today", "any", "there", "get", "want", "place", "am"}
 
 
 def keywords(category: str) -> list[str]:
-    """All words for a search category: the team's German keywords + the extra words above."""
-    german = SEARCH_CATEGORIES.get(category, {}).get("keywords", [])
-    return german + CATEGORIES.get(category, {}).get("words", [])
+    return CATEGORIES.get(category, {}).get("keywords", [])
 
 
 def _matches(word: str, text: str) -> bool:
