@@ -1,67 +1,95 @@
 import re
 import sys
+
 import requests
 
 from search import (
-    HEADERS, FUELLWOERTER,
-    erkenne_kategorie, suche_kategorie, suche_freitext,
-    aufbereiten, protokolliere_unbekannt,
+    HEADERS, STOP_WORDS,
+    detect_category, search_category, search_free_text,
+    prepare_results, log_unknown,
 )
 
-def suchbegriffe(text):
-    """Für die allgemeine Suche: bedeutungstragende Wörter herausfiltern."""
-    woerter = re.findall(r"[a-zäöüßéè]+", text.lower())
-    return [w for w in woerter if w not in FUELLWOERTER and len(w) > 2]
 
-def addresse_zu_koordinaten(address):
+def search_terms(text):
+    """For the general search: keep only meaningful words."""
+    words = re.findall(r"[a-zäöüßéè]+", text.lower())
+    return [w for w in words if w not in STOP_WORDS and len(w) > 2]
+
+
+_coordinates_cache = {}
+
+
+def is_postcode(location):
+    """True if the input is a 5-digit German postcode (PLZ)."""
+    return re.fullmatch(r"\d{5}", location.strip()) is not None
+
+
+def location_to_coordinates(location):
+    """Postcode or address -> (lat, lon) via Nominatim, or None."""
+    location = location.strip()
+    if location in _coordinates_cache:
+        return _coordinates_cache[location]
+
+    params = {"countrycodes": "de", "format": "json", "limit": 1}
+    if is_postcode(location):
+        params["postalcode"] = location
+    else:
+        params["q"] = location
+
     r = requests.get(
         "https://nominatim.openstreetmap.org/search",
-        params={"q": address, "country": "de", "format": "json", "limit": 1},
-        headers=HEADERS, timeout=10,
+        params=params, headers=HEADERS, timeout=10,
     )
     r.raise_for_status()
-    daten = r.json()
-    return (float(daten[0]["lat"]), float(daten[0]["lon"])) if daten else None
+    data = r.json()
+    coords = (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
+    _coordinates_cache[location] = coords
+    return coords
 
 
-def als_whatsapp_text(ergebnisse, titel, plz, anzahl=3):
-    if not ergebnisse:
-        return (f"Leider habe ich in der Nähe von {plz} nichts zu '{titel}' gefunden.\n"
-                "Möchtest du private Helfer sehen? Antworte mit *JA*.")
-    zeilen = [f"*{titel}* in der Nähe von {plz}:\n"]
-    
-    for i, e in enumerate(ergebnisse[:anzahl], 1):
-        zeilen.append(f"*{i}. {e['name']}*  ({e['entfernung']:.1f} km)")
-        if e["adresse"]:
-            zeilen.append(f"📍 {e['adresse']}")
-        if e["zeiten"]:
-            zeilen.append(f"🕖 {e['zeiten']}")
-        if e["telefon"]:
-            zeilen.append(f"📞 {e['telefon']}")
-        zeilen.append(f"🗺️ {e['maps']}\n")
-    zeilen.append("Bitte vorher anrufen, ob noch Platz frei ist.")
-    return "\n".join(zeilen)
+def as_whatsapp_text(results, title, location, count=3):
+    if not results:
+        return (f"Sorry, I couldn't find anything for '{title}' near {location}.\n"
+                "Would you like to see private helpers? Reply with *YES*.")
+    lines = [f"*{title}* near {location}:\n"]
 
-def suche(address, text):
-    koord = addresse_zu_koordinaten(address)
-    if koord is None:
-        return f"Unknown address {address}."
-    lat, lon = koord
+    for i, e in enumerate(results[:count], 1):
+        lines.append(f"*{i}. {e['name']}*  ({e['distance']:.1f} km)")
+        if e["address"]:
+            lines.append(f"📍 {e['address']}")
+        if e["hours"]:
+            lines.append(f"🕖 {e['hours']}")
+        if e["phone"]:
+            lines.append(f"📞 {e['phone']}")
+        lines.append(f"🗺️ {e['maps']}\n")
+    lines.append("Please call ahead to check whether there is still space.")
+    return "\n".join(lines)
 
-    kategorie = erkenne_kategorie(text)
-    elemente = suche_kategorie(kategorie, lat, lon) if kategorie else []
-    titel = kategorie or text
 
-    # Bekannte Kategorie ohne Treffer ODER unbekannter Begriff -> allgemeine Suche
-    if not elemente:
-        elemente = suche_freitext(suchbegriffe(text), lat, lon)
+def search(location, text):
+    """location: 5-digit postcode (e.g. "10115") or address (e.g. "Alexanderplatz, Berlin")."""
+    coords = location_to_coordinates(location)
+    if coords is None:
+        if is_postcode(location):
+            return f"Sorry, I don't know the postcode {location}."
+        return f"Sorry, I couldn't find the address '{location}'."
+    lat, lon = coords
 
-    ergebnisse = aufbereiten(elemente, lat, lon)
-    if not ergebnisse:
-        protokolliere_unbekannt(address, text)
-    return als_whatsapp_text(ergebnisse, titel, address)
+    category = detect_category(text)
+    elements = search_category(category, lat, lon) if category else []
+    title = category or text
+
+    # Known category without hits OR unknown term -> general search
+    if not elements:
+        elements = search_free_text(search_terms(text), lat, lon)
+
+    results = prepare_results(elements, lat, lon)
+    if not results:
+        log_unknown(location, text)
+    return as_whatsapp_text(results, title, location)
+
 
 if __name__ == "__main__":
-    plz = sys.argv[1] if len(sys.argv) > 1 else "10115"
+    location = sys.argv[1] if len(sys.argv) > 1 else "10115"
     text = " ".join(sys.argv[2:]) or "essen"
-    print(suche(plz, text))
+    print(search(location, text))

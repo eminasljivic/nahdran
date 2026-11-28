@@ -1,16 +1,16 @@
 """
-Prototyp: Hilfsangebote in der Nähe einer PLZ über OpenStreetMap finden.
-Funktioniert mit JEDEM Suchbegriff, nicht nur mit festen Kategorien.
+Prototype: find help services near a German postcode (PLZ) or address using OpenStreetMap.
+Works with ANY search term, not just fixed categories.
 
-Ablauf:
-  1. Freitext des Nutzers einer bekannten Kategorie zuordnen (Stichwortliste)
-  2. PLZ -> Koordinaten (Nominatim)
-  3a. Bekannte Kategorie  -> gezielte Suche über OSM-Tags
-  3b. Unbekannter Begriff -> allgemeine Suche: Begriff in Name/Beschreibung
-  4. Nichts gefunden -> Begriff wird protokolliert (um die Liste zu erweitern)
+Flow:
+  1. Match the user's free text to a known category (keyword list)
+  2. Postcode/address -> coordinates (Nominatim)
+  3a. Known category -> targeted search via OSM tags
+  3b. Unknown term   -> general search: term in name/description
+  4. Nothing found   -> the term is logged (to extend the keyword list)
 
-Aufruf:  python hilfe_suche.py 10115 "ich brauche eine dusche"
-         python hilfe_suche.py 10115 schuldnerberatung
+Usage:  python filtering.py 10115 "ich brauche eine dusche"
+        python filtering.py 10115 schuldnerberatung
 """
 
 import math
@@ -20,119 +20,120 @@ from datetime import datetime
 import requests
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
-LOGDATEI = "unbekannte_anfragen.log"
+LOG_FILE = "unknown_requests.log"
 
 # ---------------------------------------------------------------------------
-# Kategorien: Stichwörter (was Nutzer schreiben) -> OSM-Tags (wo es steht)
-# Diese Liste lässt sich beliebig erweitern, ohne den restlichen Code anzufassen.
+# Categories: keywords (what users write) -> OSM tags (where it is mapped)
+# The keywords stay German because they are matched against German user input.
+# Extend this list freely without touching the rest of the code.
 # ---------------------------------------------------------------------------
-KATEGORIEN = {
-    "Essen": {
-        "stichwoerter": ["essen", "hunger", "tafel", "suppenküche", "lebensmittel",
+CATEGORIES = {
+    "Food": {
+        "keywords": ["essen", "hunger", "tafel", "suppenküche", "lebensmittel",
                          "mahlzeit", "foodsharing", "frühstück", "mittagessen"],
         "tags": ['["social_facility"="food_bank"]', '["social_facility"="soup_kitchen"]',
                  '["amenity"="food_sharing"]'],
     },
-    "Schlafplatz": {
-        "stichwoerter": ["schlafen", "schlafplatz", "übernachtung", "notunterkunft",
+    "Place to sleep": {
+        "keywords": ["schlafen", "schlafplatz", "übernachtung", "notunterkunft",
                          "bett", "obdach", "wohnungslos", "obdachlos", "unterkunft"],
         "tags": ['["social_facility"="shelter"]'],
     },
-    "Kleidung": {
-        "stichwoerter": ["kleidung", "kleider", "jacke", "schuhe", "kleiderkammer",
+    "Clothing": {
+        "keywords": ["kleidung", "kleider", "jacke", "schuhe", "kleiderkammer",
                          "schlafsack", "decke"],
         "tags": ['["social_facility"="clothing_bank"]', '["amenity"="give_box"]'],
     },
-    "Duschen": {
-        "stichwoerter": ["dusche", "duschen", "waschen", "hygiene"],
+    "Showers": {
+        "keywords": ["dusche", "duschen", "waschen", "hygiene"],
         "tags": ['["amenity"="shower"]'],
     },
-    "Toilette": {
-        "stichwoerter": ["toilette", "klo", "wc"],
+    "Toilets": {
+        "keywords": ["toilette", "klo", "wc"],
         "tags": ['["amenity"="toilets"]'],
     },
-    "Trinkwasser": {
-        "stichwoerter": ["wasser", "trinkwasser", "durst", "trinken"],
+    "Drinking water": {
+        "keywords": ["wasser", "trinkwasser", "durst", "trinken"],
         "tags": ['["amenity"="drinking_water"]'],
     },
-    "Tierarzt": {
-        "stichwoerter": ["tierarzt", "hund", "katze", "haustier"],
+    "Vet": {
+        "keywords": ["tierarzt", "hund", "katze", "haustier"],
         "tags": ['["amenity"="veterinary"]'],
     },
-    "Arzt": {
-        "stichwoerter": ["arzt", "ärztin", "krank", "medizin", "verletzt",
+    "Doctor": {
+        "keywords": ["arzt", "ärztin", "krank", "medizin", "verletzt",
                          "schmerzen", "praxis"],
         "tags": ['["amenity"="doctors"]', '["amenity"="clinic"]',
                  '["healthcare"="doctor"]'],
     },
-    "Apotheke": {
-        "stichwoerter": ["apotheke", "medikament", "tabletten"],
+    "Pharmacy": {
+        "keywords": ["apotheke", "medikament", "tabletten"],
         "tags": ['["amenity"="pharmacy"]'],
     },
-    "Beratung": {
-        "stichwoerter": ["beratung", "hilfe", "sozialberatung", "anlaufstelle",
+    "Counselling": {
+        "keywords": ["beratung", "hilfe", "sozialberatung", "anlaufstelle",
                          "rechtsberatung", "anwalt", "recht", "schulden",
                          "schuldnerberatung", "psychisch", "sucht"],
         "tags": ['["social_facility"="outreach"]', '["healthcare"="counselling"]',
                  '["office"="lawyer"]'],
     },
-    "Internet/Strom": {
-        "stichwoerter": ["wlan", "internet", "handy laden", "strom", "steckdose",
+    "Internet/Power": {
+        "keywords": ["wlan", "internet", "handy laden", "strom", "steckdose",
                          "computer"],
         "tags": ['["amenity"="library"]', '["internet_access"="wlan"]["internet_access:fee"="no"]'],
     },
-    "Polizei/Notfall": {
-        "stichwoerter": ["polizei", "gewalt", "bedroht", "angst", "notfall"],
+    "Police/Emergency": {
+        "keywords": ["polizei", "gewalt", "bedroht", "angst", "notfall"],
         "tags": ['["amenity"="police"]'],
     },
 }
 
-# Wörter, die bei der allgemeinen Suche nicht helfen
-FUELLWOERTER = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
+# German filler words that don't help in the general search
+STOP_WORDS = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
                 "gibt", "es", "kostenlos", "kostenlose", "kostenlosen", "hilfe", "mit",
                 "für", "in", "der", "die", "das", "nähe", "mir", "mein", "meine", "und",
                 "kann", "zum", "zur", "wer", "hat", "kostenloses",
                 "ist", "sind", "habe", "keine", "kein", "heute", "nacht"}
 
 
-def erkenne_kategorie(text):
-    """Schritt 1: Freitext -> bekannte Kategorie (oder None).
-    Bei Gleichstand gewinnt die Kategorie, die weiter oben in der Liste steht."""
+def detect_category(text):
+    """Step 1: free text -> known category (or None).
+    On a tie, the category listed first wins."""
     text = text.lower()
-    treffer = {}
-    for name, kat in KATEGORIEN.items():
-        punkte = sum(1 for w in kat["stichwoerter"] if w in text)
-        if punkte:
-            treffer[name] = punkte
-    return max(treffer, key=treffer.get) if treffer else None
+    hits = {}
+    for name, cat in CATEGORIES.items():
+        score = sum(1 for w in cat["keywords"] if w in text)
+        if score:
+            hits[name] = score
+    return max(hits, key=hits.get) if hits else None
 
 
-def overpass(filter_liste, lat, lon, radius_m):
-    teile = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filter_liste)
-    query = f"[out:json][timeout:25];({teile});out center tags;"
+def overpass(filters, lat, lon, radius_m):
+    parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
+    query = f"[out:json][timeout:25];({parts});out center tags;"
     r = requests.post("https://overpass-api.de/api/interpreter",
                       data={"data": query}, headers=HEADERS, timeout=30)
     r.raise_for_status()
     return r.json()["elements"]
 
 
-def suche_kategorie(kategorie, lat, lon, radius_m=5000):
-    """Schritt 3a: gezielte Suche über die Tags der Kategorie."""
-    return overpass(KATEGORIEN[kategorie]["tags"], lat, lon, radius_m)
+def search_category(category, lat, lon, radius_m=5000):
+    """Step 3a: targeted search using the category's tags."""
+    return overpass(CATEGORIES[category]["tags"], lat, lon, radius_m)
 
 
-def suche_freitext(woerter, lat, lon, radius_m=5000):
-    """Schritt 3b: allgemeine Suche – Begriff irgendwo in Name oder Beschreibung.
-    Findet z. B. 'Schuldnerberatung', 'Frauenhaus', 'Kältebus', 'Repair Café' ..."""
-    filter_liste = []
-    for w in woerter:
+def search_free_text(words, lat, lon, radius_m=5000):
+    """Step 3b: general search - term anywhere in name or description.
+    Finds e.g. 'Schuldnerberatung', 'Frauenhaus', 'Kältebus', 'Repair Café' ..."""
+    filters = []
+    for w in words:
         w = re.escape(w)
-        filter_liste.append(f'["name"~"{w}",i]')
-        filter_liste.append(f'["description"~"{w}",i]')
-    return overpass(filter_liste, lat, lon, radius_m) if filter_liste else []
+        filters.append(f'["name"~"{w}",i]')
+        filters.append(f'["description"~"{w}",i]')
+    return overpass(filters, lat, lon, radius_m) if filters else []
 
 
-def entfernung_km(lat1, lon1, lat2, lon2):
+def distance_km(lat1, lon1, lat2, lon2):
     R = 6371
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
@@ -140,32 +141,29 @@ def entfernung_km(lat1, lon1, lat2, lon2):
     return 2 * R * math.asin(math.sqrt(a))
 
 
-def aufbereiten(elemente, lat, lon):
-    ergebnisse, gesehen = [], set()
-    for e in elemente:
+def prepare_results(elements, lat, lon):
+    results, seen = [], set()
+    for e in elements:
         t = e.get("tags", {})
         e_lat = e.get("lat") or e.get("center", {}).get("lat")
         e_lon = e.get("lon") or e.get("center", {}).get("lon")
-        if e_lat is None or e["id"] in gesehen:
+        if e_lat is None or e["id"] in seen:
             continue
-        gesehen.add(e["id"])
-        strasse = " ".join(filter(None, [t.get("addr:street"), t.get("addr:housenumber")]))
-        ort = " ".join(filter(None, [t.get("addr:postcode"), t.get("addr:city")]))
-        ergebnisse.append({
-            "name": t.get("name", "Ohne Namen"),
-            "adresse": ", ".join(filter(None, [strasse, ort])) or None,
-            "telefon": t.get("phone") or t.get("contact:phone"),
-            "zeiten": t.get("opening_hours"),
-            "entfernung": entfernung_km(lat, lon, e_lat, e_lon),
+        seen.add(e["id"])
+        street = " ".join(filter(None, [t.get("addr:street"), t.get("addr:housenumber")]))
+        town = " ".join(filter(None, [t.get("addr:postcode"), t.get("addr:city")]))
+        results.append({
+            "name": t.get("name", "Unnamed"),
+            "address": ", ".join(filter(None, [street, town])) or None,
+            "phone": t.get("phone") or t.get("contact:phone"),
+            "hours": t.get("opening_hours"),
+            "distance": distance_km(lat, lon, e_lat, e_lon),
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
         })
-    return sorted(ergebnisse, key=lambda x: x["entfernung"])
+    return sorted(results, key=lambda x: x["distance"])
 
 
-def protokolliere_unbekannt(plz, text):
-    """Schritt 4: Was nicht gefunden wurde, merken – so wächst die Stichwortliste."""
-    with open(LOGDATEI, "a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M}\t{plz}\t{text}\n")
-
-
-
+def log_unknown(location, text):
+    """Step 4: remember what wasn't found - this is how the keyword list grows."""
+    with open(LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M}\t{location}\t{text}\n")
