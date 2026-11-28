@@ -1,6 +1,4 @@
 """
-Prototype: find help services near a German postcode (PLZ) or address using OpenStreetMap.
-Works with ANY search term, not just fixed categories.
 
 Flow:
   1. Match the user's free text to a known category (keyword list)
@@ -8,19 +6,19 @@ Flow:
   3a. Known category -> targeted search via OSM tags
   3b. Unknown term   -> general search: term in name/description
   4. Nothing found   -> the term is logged (to extend the keyword list)
-
-Usage:  python filtering.py 10115 "ich brauche eine dusche"
-        python filtering.py 10115 schuldnerberatung
 """
 
 import math
 import re
+import time
 from datetime import datetime
 
 import requests
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
+COUNTRY_ISO = "DE"
+country_iso="DE"
 
 # ---------------------------------------------------------------------------
 # Categories: keywords (what users write) -> OSM tags (where it is mapped)
@@ -97,40 +95,97 @@ STOP_WORDS = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
 
 
 def detect_category(text):
-    """Step 1: free text -> known category (or None).
+    """free text -> known category (or None).
     On a tie, the category listed first wins."""
+
     text = text.lower()
     hits = {}
     for name, cat in CATEGORIES.items():
-        score = sum(1 for w in cat["keywords"] if w in text)
+        score = sum(1 for w in cat["keywords"] if re.search(rf"\b{re.escape(w)}", text))
         if score:
             hits[name] = score
     return max(hits, key=hits.get) if hits else None
 
 
-def overpass(filters, lat, lon, radius_m):
+# Public Overpass servers, tried in this order. The main one is often overloaded.
+OVERPASS_SERVERS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+RETRY_STATUS = {429, 502, 503, 504}  # "busy"/"overloaded" - worth trying another server
+HTTP_TIMEOUT = 30  # a bit more than the [timeout:25] inside the query
+
+
+class OverpassUnavailable(Exception):
+    """All Overpass servers failed or were too busy."""
+
+
+def overpass_request(query):
+    """Send a query to Overpass; if a server is busy or unreachable, try the next one.
+    A timeout means the query itself is too heavy, so other servers won't do better:
+    give up right away instead of waiting on every server."""
+    last_error = None
+    for i, url in enumerate(OVERPASS_SERVERS):
+        if i:
+            time.sleep(2)  # short pause before trying the next server
+        try:
+            r = requests.post(url, data={"data": query}, headers=HEADERS, timeout=HTTP_TIMEOUT)
+        except requests.Timeout as e:
+            raise OverpassUnavailable(f"Overpass timed out on {url}") from e
+        except requests.ConnectionError as e:
+            last_error = e
+            continue
+        if r.status_code in RETRY_STATUS:
+            last_error = f"{r.status_code} from {url}"
+            continue
+        r.raise_for_status()  # other errors (e.g. 400 = broken query) are real bugs
+        return r.json()["elements"]
+    raise OverpassUnavailable(f"All Overpass servers failed, last error: {last_error}")
+
+
+def overpass_coords(filters, lat, lon, radius_m):
     parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
     query = f"[out:json][timeout:25];({parts});out center tags;"
-    r = requests.post("https://overpass-api.de/api/interpreter",
-                      data={"data": query}, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    return r.json()["elements"]
+    return overpass_request(query)
 
+def overpass_postcode(filters, postcode):
+    # Find the postcode boundary inside Germany first (fast, uses the tag index),
+    # then search only inside that small area - never across the whole country.
+    parts = "".join(f"nwr{f}(area.plz);" for f in filters)
+    query = (f"[out:json][timeout:25];"
+        f'area["ISO3166-1"="{COUNTRY_ISO}"][boundary=administrative]->.country;'
+        f'rel["boundary"="postal_code"]["postal_code"="{postcode}"](area.country);'
+        f"map_to_area->.plz;"
+        f"({parts});"
+        f"out center tags;")
+    return overpass_request(query)
 
-def search_category(category, lat, lon, radius_m=5000):
-    """Step 3a: targeted search using the category's tags."""
-    return overpass(CATEGORIES[category]["tags"], lat, lon, radius_m)
+def search_category_coords(category, lat, lon, radius_m=5000):
+    return overpass_coords(CATEGORIES[category]["tags"], lat, lon, radius_m)
 
+def search_category_postcode(category, postcode):
+    return overpass_postcode(CATEGORIES[category]["tags"], postcode)
 
-def search_free_text(words, lat, lon, radius_m=5000):
-    """Step 3b: general search - term anywhere in name or description.
+def search_free_text_coords(words, lat, lon, radius_m=5000):
+    """general search - term anywhere in name or description.
     Finds e.g. 'Schuldnerberatung', 'Frauenhaus', 'Kältebus', 'Repair Café' ..."""
     filters = []
     for w in words:
         w = re.escape(w)
         filters.append(f'["name"~"{w}",i]')
         filters.append(f'["description"~"{w}",i]')
-    return overpass(filters, lat, lon, radius_m) if filters else []
+    return overpass_coords(filters, lat, lon, radius_m) if filters else []
+
+def search_free_text_postcode(words, postcode):
+    """general search - term anywhere in name or description.
+    Finds e.g. 'Schuldnerberatung', 'Frauenhaus', 'Kältebus', 'Repair Café' ..."""
+    filters = []
+    for w in words:
+        w = re.escape(w)
+        filters.append(f'["name"~"{w}",i]')
+        filters.append(f'["description"~"{w}",i]')
+    return overpass_postcode(filters, postcode) if filters else []
 
 
 def distance_km(lat1, lon1, lat2, lon2):
@@ -141,7 +196,10 @@ def distance_km(lat1, lon1, lat2, lon2):
     return 2 * R * math.asin(math.sqrt(a))
 
 
-def prepare_results(elements, lat, lon):
+def prepare_results(elements, lat=None, lon=None):
+    """OSM elements -> result dicts.
+    With lat/lon (address search): adds the distance and sorts by it.
+    Without (postcode search): distance is None, sorted by name."""
     results, seen = [], set()
     for e in elements:
         t = e.get("tags", {})
@@ -157,10 +215,12 @@ def prepare_results(elements, lat, lon):
             "address": ", ".join(filter(None, [street, town])) or None,
             "phone": t.get("phone") or t.get("contact:phone"),
             "hours": t.get("opening_hours"),
-            "distance": distance_km(lat, lon, e_lat, e_lon),
+            "distance": distance_km(lat, lon, e_lat, e_lon) if lat is not None else None,
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
         })
-    return sorted(results, key=lambda x: x["distance"])
+    if lat is not None:
+        return sorted(results, key=lambda x: x["distance"])
+    return sorted(results, key=lambda x: x["name"] == "Unnamed")  # named places first
 
 
 def log_unknown(location, text):
