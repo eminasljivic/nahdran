@@ -2,7 +2,7 @@
 
 The same keywords are used for people looking for help ("ich suche einen Schlafplatz", "I need food")
 and for providers picking what they offer ("bett", "food").
-The German keywords in scrape/search.py (the team's list) are included automatically –
+The German keywords in scrape/categories.yaml (the team's list) are included automatically –
 add words there or in WORDS below.
 """
 import re
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrape"))
-from search import CATEGORIES as SEARCH_CATEGORIES  # noqa: E402
+from categories import CATEGORIES as SEARCH_CATEGORIES  # noqa: E402
 
 # Short answers (compared with the whole message, lowercased)
 GREETINGS = {"hi", "hallo", "hello", "hey", "servus", "moin", "start", "/start", "help", "hilfe", "?"}
@@ -18,7 +18,7 @@ CANCEL = {"abbrechen", "cancel", "stop", "nein", "no"}
 YES = {"ja", "yes", "j", "y"}
 POST = {"angebot", "angebot melden", "melden", "offer", "post offer"}
 
-# search category (key in scrape/search.py) -> German name, provider category, extra words (any language)
+# search category (key in scrape/categories.yaml) -> German name, provider category, extra words (any language)
 CATEGORIES = {
     "Place to sleep": {
         "de": "Schlafplatz", "provider": "bed",
@@ -28,6 +28,8 @@ CATEGORIES = {
         "de": "Essen", "provider": "food",
         "words": ["suppe", "food", "hungry", "eat", "meal", "soup", "breakfast", "lunch", "dinner"],
     },
+    # Before Clothing/Showers so "wash clothes" / "wäsche waschen" wins the tie
+    "Laundry": {"de": "Waschsalon", "words": ["laundry", "laundromat", "washing machine", "wash clothes"]},
     "Clothing": {
         "de": "Kleidung", "provider": "clothes",
         "words": ["jacken", "clothes", "clothing", "jacket", "coat", "shoes", "sleeping bag", "blanket"],
@@ -39,6 +41,12 @@ CATEGORIES = {
     "Toilets": {"de": "Toiletten", "words": ["toilet", "toilets", "restroom", "bathroom"]},
     "Drinking water": {"de": "Trinkwasser", "words": ["water", "thirsty", "drink"]},
     "Vet": {"de": "Tierarzt", "words": ["vet", "dog", "cat", "pet"]},
+    # Before Doctor so "zahnarzt" / "krankenhaus" win the tie against "arzt" / "krank"
+    "Dentist": {"de": "Zahnarzt", "provider": "medical", "words": ["dentist", "tooth", "teeth", "toothache"]},
+    "Hospital": {
+        "de": "Krankenhaus", "provider": "medical",
+        "words": ["hospital", "emergency room", "ambulance"],
+    },
     "Doctor": {
         "de": "Arzt", "provider": "medical",
         "words": ["doctor", "sick", "ill", "injured", "hurt", "pain", "medical"],
@@ -46,6 +54,11 @@ CATEGORIES = {
     "Pharmacy": {
         "de": "Apotheke", "provider": "medical",
         "words": ["pharmacy", "medicine", "medication", "pills"],
+    },
+    # Before Counselling so "sozialhilfe" wins the tie against "hilfe"
+    "Job centre/Social office": {
+        "de": "Jobcenter/Amt",
+        "words": ["job centre", "job center", "jobcentre", "benefits", "welfare", "unemployed", "social office"],
     },
     "Counselling": {
         "de": "Beratung",
