@@ -1,0 +1,32 @@
+# Filters for the map results. Edit only here.
+#
+# A filter is applied when the user's message contains one of its words
+# ("kostenlose Dusche", "wheelchair accessible toilet"), or always if "always: true".
+#
+#   tag:     OpenStreetMap tag the filter looks at
+#   allowed: tag values that pass. Places with another value are dropped
+#            (e.g. fee=yes is dropped by "free").
+#   strict:  true -> places WITHOUT the tag are dropped too. Default false: most places
+#            aren't tagged at all, strict filters would often leave nothing.
+#   words:   what people write, German + English. Matched as whole words with common endings
+#            ("kostenlos" also matches "kostenlose"), like the category keywords.
+#
+# Quote values YAML would read as true/false: 'yes', 'no', 'on', 'off'.
+
+public:
+  always: true
+  tag: access
+  allowed: ['yes', permissive, customers]
+
+wheelchair:
+  tag: wheelchair
+  allowed: ['yes', limited]
+  words: [rollstuhl, rollstuhlgerecht, rollstuhlfahrer, rollstuhlfahrerin, rollstuhlzugang, barrierefrei,
+          barrierefreiheit, stufenlos, rollator, wheelchair, wheelchair accessible, accessible,
+          accessibility, step-free, step free, disabled access]
+
+free:
+  tag: fee
+  allowed: ['no']
+  words: [kostenlos, kostenfrei, gratis, umsonst, gebührenfrei, ohne kosten, ohne geld, free,
+          for free, free of charge, no cost, no charge]
