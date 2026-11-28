@@ -15,12 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrape"))
 # Only the basic building blocks of the team's search are used, so changes there don't break the bot.
 import search  # noqa: E402
 from filtering import location_to_coordinates, search_terms  # noqa: E402
-from search import HEADERS, log_unknown, prepare_results, search_category, search_free_text  # noqa: E402
+from search import HEADERS, RADIUS_M, log_unknown, prepare_results, search_category, search_free_text  # noqa: E402
 
 # Errors that mean "map server busy / unreachable" (not a bug)
 MAP_BUSY = (requests.Timeout, requests.ConnectionError) + (
     (search.OverpassUnavailable,) if hasattr(search, "OverpassUnavailable") else ())
 BUSY_STATUS = {429, 502, 503, 504}
+RADIUS_KM = RADIUS_M / 1000  # provider offers are shown in the same radius as the map results
 FEW_RESULTS = 3  # with this many category hits or fewer, also run the free-text search
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> ../common

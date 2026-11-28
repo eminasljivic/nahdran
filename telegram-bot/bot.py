@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> 
 import offers  # noqa: E402
 from common.keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORIES, YES, display_name, provider_category,
                       provider_category_of)
-from place_search import format_results, osm_details, resolve_provider_place, run_search
+from place_search import RADIUS_KM, format_results, osm_details, resolve_provider_place, run_search
 from texts import TEXTS, language_for
 
 HERE = Path(__file__).resolve().parent
@@ -112,15 +112,15 @@ async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, loca
         await reply(u, T["nothing_found"].format(title=title, where=where))
         return
 
-    # Verified charities linked to one of the map results: show their offers right there
+    # Verified charities: their offers are shown only under their own map result (same OSM id).
+    # Results with an offer are shown even if they're not in the top 3.
     t1 = time.perf_counter()
-    linked = offers.offers_at_osm([r.get("osm") for r in results[:3]], T)
-    text = format_results(results, title, where, T, linked) if status == "ok" else T[status]
+    linked = offers.offers_at_osm([r.get("osm") for r in results], T)
+    shown = results[:3] + [r for r in results[3:] if r.get("osm") in linked]
+    log.info("[%s] %d of %d map results have verified offers", uid, len(linked), len(results))
+    text = format_results(shown, title, where, T, linked, count=len(shown)) if status == "ok" else T[status]
     if provider_cat:
-        verified = offers.live_offers([provider_cat], T, verified=True, near=coords, exclude_osm=set(linked))
-        if verified:
-            text += f"\n\n{T['verified_now']}\n{verified}"
-        n_private = offers.count_private([provider_cat])
+        n_private = offers.count_private([provider_cat], near=coords, max_km=RADIUS_KM)
         if n_private:
             c.user_data["offer_yes"] = True
             hint = T["private_hint_1"] if n_private == 1 else T["private_hint"].format(n=n_private)
@@ -140,19 +140,14 @@ async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: 
         await reply(u, T["welcome"])
         return
 
-    # "JA" / "YES" after a search -> show private offers (and verified ones)
+    # "JA" / "YES" after a search -> show private offers nearby
+    # (verified charities' offers are already shown under their map result)
     if ud.pop("offer_yes", False) and low in YES:
         cat = ud.get("last_cat")
         cats = [cat] if cat else PROVIDER_CATEGORIES
         near = ud.get("last_coords")
-        verified = offers.live_offers(cats, T, verified=True, near=near)
-        private = offers.live_offers(cats, T, verified=False, near=near)
-        parts = []
-        if verified:
-            parts.append(f"{T['verified_now']}\n{verified}")
-        if private:
-            parts.append(f"{T['private_header']}\n\n{private}")
-        await reply(u, "\n\n".join(parts or [T["no_offers"]]))
+        private = offers.live_offers(cats, T, verified=False, near=near, max_km=RADIUS_KM)
+        await reply(u, f"{T['private_header']}\n\n{private}" if private else T["no_offers"])
         return
 
     # We asked "where are you?" -> this message is the PLZ / address

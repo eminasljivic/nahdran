@@ -25,6 +25,7 @@ import requests
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
+RADIUS_M = 5000  # search radius around the person – the bot shows provider offers in the same radius
 log = logging.getLogger("nahdran.search")
 
 FILTER_RULES = {
@@ -155,13 +156,13 @@ def overpass(filters, lat, lon, radius_m):
     raise last_error
 
 
-def search_category(category, lat, lon, radius_m=5000):
+def search_category(category, lat, lon, radius_m=RADIUS_M):
     """Step 3a: targeted search using the category's tags."""
     log.info("Category search: %r", category)
     return overpass(CATEGORIES[category]["tags"], lat, lon, radius_m)
 
 
-def search_free_text(words, lat, lon, radius_m=5000):
+def search_free_text(words, lat, lon, radius_m=RADIUS_M):
     """Step 3b: general search - term anywhere in name or description.
     Finds e.g. 'Schuldnerberatung', 'Frauenhaus', 'Kältebus', 'Repair Café' ..."""
     filters = []

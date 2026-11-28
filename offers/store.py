@@ -203,30 +203,35 @@ def _rows(con, category, verified: bool):
     ).fetchall()
 
 
-def live_offers(categories, T, verified: bool, near=None, exclude_osm=()) -> str:
+def _nearby(rows, near, max_km):
+    """[(km, row)] – with near=(lat, lon) only offers within max_km (the map search radius), closest first
+    (offers without a location are left out, we can't tell if they're close).
+    Without near: all offers, km = None."""
+    if not near:
+        return [(None, r) for r in rows]
+    found = [(distance_km(*near, r["lat"], r["lon"]), r) for r in rows if r["lat"] is not None]
+    return sorted((x for x in found if x[0] <= max_km), key=lambda x: x[0])
+
+
+def live_offers(categories, T, verified: bool, near=None, max_km=None, exclude_osm=()) -> str:
     """Current offers of verified charities (verified=True) or private people (False) as text ('' if none).
-    near=(lat, lon): show the distance and sort by it (offers without a location last).
+    near=(lat, lon) + max_km: only offers within max_km (same radius as the map search), closest first.
     exclude_osm: charities already shown next to their map result."""
     blocks = []
     with connect() as con:
         for category in categories:
             rows = [r for r in _rows(con, category, verified) if not (r["osm"] and r["osm"] in exclude_osm)]
-            if not rows:
+            lines = [format_offer(r, T, km) for km, r in _nearby(rows, near, max_km)]
+            if not lines:
                 continue
-            lines = []
-            for r in rows:
-                km = distance_km(*near, r["lat"], r["lon"]) if near and r["lat"] is not None else None
-                lines.append((km is None, km or 0, format_offer(r, T, km)))
-            if near:
-                lines.sort(key=lambda x: x[:2])
             sep = "\n\n" if verified else "\n"  # verified entries have several lines each
-            blocks.append(T["cats"][category] + "\n" + sep.join(line for *_, line in lines))
+            blocks.append(T["cats"][category] + "\n" + sep.join(lines))
     return "\n\n".join(blocks)
 
 
-def count_private(categories) -> int:
+def count_private(categories, near=None, max_km=None) -> int:
     with connect() as con:
-        return sum(len(_rows(con, c, verified=False)) for c in categories)
+        return sum(len(_nearby(_rows(con, c, verified=False), near, max_km)) for c in categories)
 
 
 def offers_at_osm(osm_refs, T) -> dict:
