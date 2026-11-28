@@ -13,9 +13,11 @@ Usage:  python filtering.py 10115 "ich brauche eine dusche"
         python filtering.py 10115 schuldnerberatung
 """
 
+import logging
 import math
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +28,8 @@ from open_now import is_open
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
+RADIUS_M = 5000  # search radius around the person – the bot shows provider offers in the same radius
+log = logging.getLogger("nahdran.search")
 
 FILTER_RULES = {
     "wheelchair": {"yes", "limited"},              # wheelchair accessible
@@ -89,8 +93,11 @@ def overpass(filters, lat, lon, radius_m):
     raise last_error
 
 
-def search_category(category, lat, lon, radius_m=5000):
+def search_category(category, lat, lon, radius_m=RADIUS_M):
+    log.info("Category search: %r", category)
     return overpass(CATEGORIES[category]["tags"], lat, lon, radius_m)
+
+
 
 
 def distance_km(lat1, lon1, lat2, lon2):
@@ -135,8 +142,8 @@ def prepare_results(elements, lat, lon):
         })
     # Open now first, then unknown hours, then closed - each group sorted by distance
     rank = {True: 0, None: 1, False: 2}
+    log.info("prepare_results: %d elements -> %d unique places", len(elements), len(results))
     return sorted(results, key=lambda x: (rank[x["open_now"]], x["distance"]))
-
 
 def log_unknown(location, text):
     """Step 4: remember what wasn't found - this is how the keyword list grows."""

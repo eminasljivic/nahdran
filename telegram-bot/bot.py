@@ -30,9 +30,11 @@ Files:
     place_search.py  map search (wraps ../scrape) + result formatting
 """
 import asyncio
+import logging
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from telegram import ReplyKeyboardRemove, Update
@@ -44,13 +46,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> 
 import offers  # noqa: E402
 from common.keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORIES, YES, display_name, provider_category,
                       provider_category_of)
-from place_search import format_results, resolve_provider_place, run_search
-from filtering import format_results
+from place_search import RADIUS_KM, osm_details, resolve_provider_place, run_search  # also puts ../scrape on sys.path
+from filtering import format_results  # noqa: E402
 from texts import TEXTS, language_for
 
 HERE = Path(__file__).resolve().parent
 NO_KEYBOARD = ReplyKeyboardRemove()  # removes the old button keyboard for existing users
 PLZ = re.compile(r"\b\d{5}\b")
+log = logging.getLogger("nahdran.bot")
 
 
 # ---------- helpers ----------
@@ -84,9 +87,15 @@ async def reply(u: Update, text: str):
 
 async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, location):
     """Run the map search and reply with results + matching provider offers."""
+    t0 = time.perf_counter()
+    uid = u.effective_user.id
+    log.info("[%s] answer_search start: need=%r location=%r", uid, need, location)
     lang, T = texts_for(u)
     await u.message.chat.send_action("typing")
+    log.info("[%s] typing sent (%.2fs)", uid, time.perf_counter() - t0)
     status, results, category, where, coords = await asyncio.to_thread(run_search, need, location, T)
+    log.info("[%s] run_search done: status=%s, %d results, category=%r (%.2fs)",
+             uid, status, len(results), category, time.perf_counter() - t0)
 
     if status == "unknown_place":
         c.user_data["need"] = need  # keep the need, ask for the place again
@@ -104,19 +113,23 @@ async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, loca
         await reply(u, T["nothing_found"].format(title=title, where=where))
         return
 
-    # Verified charities linked to one of the map results: show their offers right there
-    linked = offers.offers_at_osm([r.get("osm") for r in results[:3]], T)
-    text = format_results(results, T, linked) if status == "ok" else T[status]
+    # Verified charities: their offers are shown only under their own map result (same OSM id).
+    # Results with an offer are shown even if they're not in the top 3.
+    t1 = time.perf_counter()
+    linked = offers.offers_at_osm([r.get("osm") for r in results], T)
+    shown = results[:3] + [r for r in results[3:] if r.get("osm") in linked]
+    log.info("[%s] %d of %d map results have verified offers", uid, len(linked), len(results))
+    text = format_results(shown, T, linked, count=len(shown)) if status == "ok" else T[status]
     if provider_cat:
-        verified = offers.live_offers([provider_cat], T, verified=True, near=coords, exclude_osm=set(linked))
-        if verified:
-            text += f"\n\n{T['verified_now']}\n{verified}"
-        n_private = offers.count_private([provider_cat])
+        n_private = offers.count_private([provider_cat], near=coords, max_km=RADIUS_KM)
         if n_private:
             c.user_data["offer_yes"] = True
             hint = T["private_hint_1"] if n_private == 1 else T["private_hint"].format(n=n_private)
             text += "\n\n" + hint
+    log.info("[%s] offers DB + formatting: %.2fs", uid, time.perf_counter() - t1)
+    t2 = time.perf_counter()
     await reply(u, text)
+    log.info("[%s] reply sent in %.2fs – answer_search total %.2fs", uid, time.perf_counter() - t2, time.perf_counter() - t0)
 
 
 async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: str):
@@ -128,19 +141,14 @@ async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: 
         await reply(u, T["welcome"])
         return
 
-    # "JA" / "YES" after a search -> show private offers (and verified ones)
+    # "JA" / "YES" after a search -> show private offers nearby
+    # (verified charities' offers are already shown under their map result)
     if ud.pop("offer_yes", False) and low in YES:
         cat = ud.get("last_cat")
         cats = [cat] if cat else PROVIDER_CATEGORIES
         near = ud.get("last_coords")
-        verified = offers.live_offers(cats, T, verified=True, near=near)
-        private = offers.live_offers(cats, T, verified=False, near=near)
-        parts = []
-        if verified:
-            parts.append(f"{T['verified_now']}\n{verified}")
-        if private:
-            parts.append(f"{T['private_header']}\n\n{private}")
-        await reply(u, "\n\n".join(parts or [T["no_offers"]]))
+        private = offers.live_offers(cats, T, verified=False, near=near, max_km=RADIUS_KM)
+        await reply(u, f"{T['private_header']}\n\n{private}" if private else T["no_offers"])
         return
 
     # We asked "where are you?" -> this message is the PLZ / address
@@ -213,6 +221,10 @@ async def handle_signup(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str) -> bo
 async def save_provider_place(u: Update, c: ContextTypes.DEFAULT_TYPE, lat, lon, osm, label):
     _, T = texts_for(u)
     offers.set_location(u.effective_user.id, lat, lon, osm, label)
+    provider = offers.get_provider(u.effective_user.id)
+    if provider["verified"]:
+        await asyncio.to_thread(fetch_osm_info, provider)
+        osm = osm or offers.get_provider(u.effective_user.id)["osm"]
     c.user_data["picking"] = True
     confirm = T["place_linked" if osm else "place_saved"].format(place=label)
     await reply(u, confirm + T["what_offer"])
@@ -290,6 +302,9 @@ async def on_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
 
 async def on_location(u: Update, c: ContextTypes.DEFAULT_TYPE):
     location = (u.message.location.latitude, u.message.location.longitude)
+    sent = u.message.date.timestamp()
+    log.info("[%s] location received: %s (Telegram delivered it %.1fs after sending)",
+             u.effective_user.id, location, time.time() - sent)
     if c.user_data.pop("awaiting_place", False):  # provider telling us where they are
         await save_provider_place(u, c, *location, None, texts_for(u)[1]["shared_location"])
         return
@@ -301,11 +316,39 @@ async def on_location(u: Update, c: ContextTypes.DEFAULT_TYPE):
         await reply(u, texts_for(u)[1]["ask_need"])
 
 
+def fetch_osm_info(provider):
+    """Store address, opening hours, phone, … of a verified charity from OpenStreetMap. Blocking."""
+    try:
+        found = osm_details(provider["name"], provider["lat"], provider["lon"], provider["osm"])
+    except Exception:
+        log.exception("OSM details for %r failed – will retry on next start", provider["name"])
+        return
+    osm, info = found if found else (None, {})
+    offers.set_osm_info(provider["user_id"], osm, info)
+    log.info("OSM details for %r: %s %s", provider["name"], osm or "not on the map", info)
+
+
+def backfill_osm_info():
+    """Charities registered before OSM details existed: look them up once (Nominatim: max 1 request/s)."""
+    for provider in offers.providers_without_info():
+        fetch_osm_info(provider)
+        time.sleep(1)
+
+
+def setup_logging():
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()  # LOG_LEVEL=DEBUG also prints the Overpass queries
+    logging.basicConfig(level=level, format="%(asctime)s.%(msecs)03d %(levelname)-7s %(name)s: %(message)s",
+                        datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # Telegram polls every few seconds – too noisy
+
+
 def main():
     load_env()
+    setup_logging()
     if "TG_TOKEN" not in os.environ:
         raise SystemExit("TG_TOKEN missing – save it in ~/.tg_env (TG_TOKEN=...)")
     offers.connect().close()
+    backfill_osm_info()
     app = Application.builder().token(os.environ["TG_TOKEN"]).build()
     app.add_handler(MessageHandler(filters.LOCATION, on_location))
     app.add_handler(MessageHandler(filters.TEXT, on_text))  # incl. /start

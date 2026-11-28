@@ -9,6 +9,7 @@ Two kinds of providers:
 
 Every provider has one location (lat, lon); their offers are at that location.
 """
+import json
 import math
 import re
 import sqlite3
@@ -21,6 +22,7 @@ MAX_AGE_H = 12  # offers older than this are not shown
 PROVIDER_COLUMNS = {
     "user_id": "INTEGER PRIMARY KEY", "name": "TEXT", "username": "TEXT", "verified": "INTEGER",
     "last_cat": "TEXT", "lat": "REAL", "lon": "REAL", "osm": "TEXT", "place": "TEXT",
+    "info": "TEXT",  # JSON from OpenStreetMap: address, hours, phone, website, maps (verified charities)
 }
 
 
@@ -83,7 +85,7 @@ def register_provider(user_id: int, name: str, username: str | None, verified: b
         old = con.execute("SELECT verified FROM providers WHERE user_id = ?", (user_id,)).fetchone()
         if old and old["verified"] != int(verified):
             con.execute("DELETE FROM provider_offers WHERE user_id = ?", (user_id,))
-            con.execute("UPDATE providers SET lat = NULL, lon = NULL, osm = NULL, place = NULL"
+            con.execute("UPDATE providers SET lat = NULL, lon = NULL, osm = NULL, place = NULL, info = NULL"
                         " WHERE user_id = ?", (user_id,))
         con.execute(
             "INSERT INTO providers (user_id, name, username, verified) VALUES (?, ?, ?, ?)"
@@ -96,8 +98,23 @@ def register_provider(user_id: int, name: str, username: str | None, verified: b
 def set_location(user_id: int, lat: float, lon: float, osm: str | None, place: str | None):
     """osm: "node/123" / "way/45" / "relation/6" if linked to OpenStreetMap, else None."""
     with connect() as con:
-        con.execute("UPDATE providers SET lat = ?, lon = ?, osm = ?, place = ? WHERE user_id = ?",
+        con.execute("UPDATE providers SET lat = ?, lon = ?, osm = ?, place = ?, info = NULL WHERE user_id = ?",
                     (lat, lon, osm, place, user_id))
+
+
+def set_osm_info(user_id: int, osm: str | None, info: dict):
+    """Store the OpenStreetMap details of a provider. osm: the matched OSM entry (links the charity
+    to map search results), or None to keep the current one."""
+    with connect() as con:
+        con.execute("UPDATE providers SET osm = COALESCE(?, osm), info = ? WHERE user_id = ?",
+                    (osm, json.dumps(info, ensure_ascii=False), user_id))
+
+
+def providers_without_info():
+    """Verified charities with a location but no OpenStreetMap details yet."""
+    with connect() as con:
+        return con.execute("SELECT * FROM providers WHERE verified = 1 AND lat IS NOT NULL"
+                           " AND info IS NULL").fetchall()
 
 
 def set_last_category(user_id: int, category: str):
@@ -134,7 +151,23 @@ def format_offer(row, T, km: float | None = None) -> str:
     if km is not None:
         who += f" ({km:.1f} km)"
     icon = "✅" if row["verified"] else "👤"
-    return f"{icon} {who} – {_what(row['amount'], row['note'], T)} ({ago(row['updated'], T)})"
+    line = f"{icon} {who} – {_what(row['amount'], row['note'], T)} ({ago(row['updated'], T)})"
+    return line + details(row) if row["verified"] else line
+
+
+def details(row) -> str:
+    """Address, opening hours, phone, website and map link of a verified charity ('' if unknown)."""
+    info = json.loads(row["info"]) if row["info"] else {}
+    address = info.get("address") or row["place"]
+    maps = info.get("maps") or (
+        f"https://www.openstreetmap.org/?mlat={row['lat']}&mlon={row['lon']}#map=18/{row['lat']}/{row['lon']}"
+        if row["lat"] is not None else None)
+    lines = [f"📍 {address}" if address else None,
+             f"🕖 {info['hours']}" if info.get("hours") else None,
+             f"📞 {info['phone']}" if info.get("phone") else None,
+             f"🌐 {info['website']}" if info.get("website") else None,
+             f"🗺️ {maps}" if maps else None]
+    return "".join(f"\n{line}" for line in lines if line)
 
 
 def save_offer(user_id: int, category: str, text: str, username: str | None, T) -> str:
@@ -170,29 +203,35 @@ def _rows(con, category, verified: bool):
     ).fetchall()
 
 
-def live_offers(categories, T, verified: bool, near=None, exclude_osm=()) -> str:
+def _nearby(rows, near, max_km):
+    """[(km, row)] – with near=(lat, lon) only offers within max_km (the map search radius), closest first
+    (offers without a location are left out, we can't tell if they're close).
+    Without near: all offers, km = None."""
+    if not near:
+        return [(None, r) for r in rows]
+    found = [(distance_km(*near, r["lat"], r["lon"]), r) for r in rows if r["lat"] is not None]
+    return sorted((x for x in found if x[0] <= max_km), key=lambda x: x[0])
+
+
+def live_offers(categories, T, verified: bool, near=None, max_km=None, exclude_osm=()) -> str:
     """Current offers of verified charities (verified=True) or private people (False) as text ('' if none).
-    near=(lat, lon): show the distance and sort by it (offers without a location last).
+    near=(lat, lon) + max_km: only offers within max_km (same radius as the map search), closest first.
     exclude_osm: charities already shown next to their map result."""
     blocks = []
     with connect() as con:
         for category in categories:
             rows = [r for r in _rows(con, category, verified) if not (r["osm"] and r["osm"] in exclude_osm)]
-            if not rows:
+            lines = [format_offer(r, T, km) for km, r in _nearby(rows, near, max_km)]
+            if not lines:
                 continue
-            lines = []
-            for r in rows:
-                km = distance_km(*near, r["lat"], r["lon"]) if near and r["lat"] is not None else None
-                lines.append((km is None, km or 0, format_offer(r, T, km)))
-            if near:
-                lines.sort(key=lambda x: x[:2])
-            blocks.append(T["cats"][category] + "\n" + "\n".join(line for *_, line in lines))
+            sep = "\n\n" if verified else "\n"  # verified entries have several lines each
+            blocks.append(T["cats"][category] + "\n" + sep.join(lines))
     return "\n\n".join(blocks)
 
 
-def count_private(categories) -> int:
+def count_private(categories, near=None, max_km=None) -> int:
     with connect() as con:
-        return sum(len(_rows(con, c, verified=False)) for c in categories)
+        return sum(len(_nearby(_rows(con, c, verified=False), near, max_km)) for c in categories)
 
 
 def offers_at_osm(osm_refs, T) -> dict:
