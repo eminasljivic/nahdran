@@ -22,11 +22,27 @@ import requests
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
 
-# ---------------------------------------------------------------------------
-# Categories: keywords (what users write) -> OSM tags (where it is mapped)
-# The keywords stay German because they are matched against German user input.
-# Extend this list freely without touching the rest of the code.
-# ---------------------------------------------------------------------------
+FILTER_RULES = {
+    "wheelchair": {"yes", "limited"},              # wheelchair accessible
+    "fee": {"no"},                                 # free of charge
+    "access": {"yes", "permissive", "customers"},  # open to everyone / customers
+}
+STRICT_FILTERS = False
+
+
+def passes_filters(tags):
+    """True if the place doesn't contradict any of the FILTER_RULES."""
+    for key, allowed in FILTER_RULES.items():
+        value = tags.get(key)
+        if value is None:
+            if STRICT_FILTERS:
+                return False
+            continue
+        if value.strip().lower() not in allowed:
+            return False
+    return True
+
+
 CATEGORIES = {
     "Food": {
         "keywords": ["essen", "hunger", "tafel", "suppenküche", "lebensmittel",
@@ -108,13 +124,29 @@ def detect_category(text):
     return max(hits, key=hits.get) if hits else None
 
 
+OVERPASS_SERVERS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+
+
 def overpass(filters, lat, lon, radius_m):
     parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
     query = f"[out:json][timeout:25];({parts});out center tags;"
-    r = requests.post("https://overpass-api.de/api/interpreter",
-                      data={"data": query}, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    return r.json()["elements"]
+
+    last_error = None
+    for url in OVERPASS_SERVERS:
+        try:
+            r = requests.post(url, data={"data": query}, headers=HEADERS, timeout=120)
+            r.raise_for_status()
+            elements = r.json()["elements"]
+            # Filter right here, so that a category search whose hits are all filtered out
+            # counts as "nothing found" and the free-text search still runs.
+            return [e for e in elements if passes_filters(e.get("tags", {}))]
+        except requests.RequestException as e:
+            last_error = e   # this server failed -> try the next one
+    raise last_error
 
 
 def search_category(category, lat, lon, radius_m=5000):
@@ -152,11 +184,22 @@ def prepare_results(elements, lat, lon):
         seen.add(e["id"])
         street = " ".join(filter(None, [t.get("addr:street"), t.get("addr:housenumber")]))
         town = " ".join(filter(None, [t.get("addr:postcode"), t.get("addr:city")]))
+        operator = t.get("operator")  # e.g. "Caritas", "DRK", "Diakonie", "AWO"
         results.append({
-            "name": t.get("name", "Unnamed"),
+            # Many social facilities have no name, but the operator is mapped
+            "name": t.get("name") or operator or "Unnamed",
+            # Only show the operator separately if it isn't already used as the name
+            "operator": operator if t.get("name") and operator != t.get("name") else None,
             "address": ", ".join(filter(None, [street, town])) or None,
-            "phone": t.get("phone") or t.get("contact:phone"),
+            # German mappers use both "phone" and "contact:phone" (same for website/email)
+            "phone": t.get("phone") or t.get("contact:phone") or t.get("contact:mobile"),
+            "website": t.get("website") or t.get("contact:website"),
+            "email": t.get("email") or t.get("contact:email"),
             "hours": t.get("opening_hours"),
+            "wheelchair": t.get("wheelchair"),
+            "fee": t.get("fee"),
+            # Free text, often eligibility rules ("nur für Frauen", "Ausweis erforderlich")
+            "info": t.get("description") or t.get("note"),
             "distance": distance_km(lat, lon, e_lat, e_lon),
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
         })

@@ -53,16 +53,31 @@ def as_whatsapp_text(results, title, location, count=3):
                 "Would you like to see private helpers? Reply with *YES*.")
     lines = [f"*{title}* near {location}:\n"]
 
-    for i, e in enumerate(results[:count], 1):
+    shown = results[:count]
+    for i, e in enumerate(shown, 1):
         lines.append(f"*{i}. {e['name']}*  ({e['distance']:.1f} km)")
+        if e["operator"]:
+            lines.append(f"🏢 {e['operator']}")
         if e["address"]:
             lines.append(f"📍 {e['address']}")
         if e["hours"]:
             lines.append(f"🕖 {e['hours']}")
         if e["phone"]:
             lines.append(f"📞 {e['phone']}")
+        if e["website"]:
+            lines.append(f"🌐 {e['website']}")
+        if e["fee"] == "no":
+            lines.append("💶 free")
+        if e["wheelchair"] == "yes":
+            lines.append("♿ wheelchair accessible")
+        elif e["wheelchair"] == "limited":
+            lines.append("♿ partly wheelchair accessible")
+        if e["info"]:
+            info = e["info"] if len(e["info"]) <= 150 else e["info"][:147] + "..."
+            lines.append(f"ℹ️ {info}")
         lines.append(f"🗺️ {e['maps']}\n")
-    lines.append("Please call ahead to check whether there is still space.")
+    if any(e["phone"] for e in shown):
+        lines.append("Please call ahead to check whether there is still space.")
     return "\n".join(lines)
 
 
