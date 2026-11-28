@@ -15,7 +15,9 @@ Usage:  python filtering.py 10115 "ich brauche eine dusche"
 
 import math
 import re
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import requests
 
@@ -114,6 +116,7 @@ STOP_WORDS = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
 
 def detect_category(text):
     """Step 1: free text -> known category (or None).
+    Same matching as the bots (common/keywords.py): whole words, so "bed" doesn't match "bedroht".
     On a tie, the category listed first wins."""
     text = text.lower()
     hits = {}
@@ -202,6 +205,7 @@ def prepare_results(elements, lat, lon):
             "info": t.get("description") or t.get("note"),
             "distance": distance_km(lat, lon, e_lat, e_lon),
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
+            "osm": f"{e['type']}/{e['id']}",  # e.g. "node/123" – links the place to a verified charity
         })
     return sorted(results, key=lambda x: x["distance"])
 
