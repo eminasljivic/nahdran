@@ -13,8 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrape"))
 # Only the basic building blocks of the team's search are used, so changes there don't break the bot.
 import search  # noqa: E402
 from filtering import location_to_coordinates, search_terms  # noqa: E402
-from search import (HEADERS, detect_category, log_unknown, prepare_results,  # noqa: E402
-                    search_category, search_free_text)
+from search import HEADERS, log_unknown, prepare_results, search_category, search_free_text  # noqa: E402
 
 # Errors that mean "map server busy / unreachable" (not a bug)
 MAP_BUSY = (requests.Timeout, requests.ConnectionError) + (
@@ -22,19 +21,8 @@ MAP_BUSY = (requests.Timeout, requests.ConnectionError) + (
 BUSY_STATUS = {429, 502, 503, 504}
 FEW_RESULTS = 3  # with this many category hits or fewer, also run the free-text search
 
-from keywords import SEARCH_KEYWORDS_EN, STOP_WORDS_EN  # noqa: E402
-
-
-def category_of(need: str) -> str | None:
-    """Free text -> search category: German keywords via search.py, then English ones."""
-    category = detect_category(need)
-    if category:
-        return category
-    text = need.lower()
-    hits = {cat: sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", text))
-            for cat, words in SEARCH_KEYWORDS_EN.items()}
-    best = max(hits, key=hits.get)
-    return best if hits[best] else None
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> ../common
+from common.keywords import STOP_WORDS_EN, category_of  # noqa: E402
 
 
 def search_around(lat, lon, category, text):

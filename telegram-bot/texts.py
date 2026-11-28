@@ -32,7 +32,6 @@ TEXTS = {
         "private_hint_1": "👤 1 privates Angebot – *JA* zum Anzeigen.",
         "private_header": "*Private Angebote (👤 nicht geprüft)* – triff dich nur an öffentlichen Orten.",
         "no_offers": "Gerade keine aktuellen Angebote.",
-        "always_open": "Immer offen: Bahnhofsmission München Hbf – rund um die Uhr",
         # offers
         "free": "frei",
         "ago_min": "vor {m} Min.",
@@ -83,7 +82,6 @@ TEXTS = {
         "private_hint_1": "👤 1 private offer – reply *YES* to see it.",
         "private_header": "*Private offers (👤 not checked)* – only meet in public places.",
         "no_offers": "No current offers right now.",
-        "always_open": "Always open: Bahnhofsmission München Hbf (main station) – 24/7",
         # offers
         "free": "available",
         "ago_min": "{m} min ago",

@@ -25,7 +25,7 @@ Providers – two kinds:
 Files:
     bot.py           conversation (this file)
     texts.py         everything the bot says, per language
-    keywords.py      words the bot reacts to, category mappings
+    ../common/       shared: keywords.py (all words the bot reacts to, category mappings)
     ../offers/       providers + offers (SQLite), shared package
     place_search.py  map search (wraps ../scrape) + result formatting
 """
@@ -40,10 +40,10 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> ../offers, ../scrape
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> ../offers, ../common
 import offers  # noqa: E402
-from keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORY_WORDS, SEARCH_CATEGORY_DE,
-                      SEARCH_TO_PROVIDER_CATEGORY, YES, provider_category)
+from common.keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORIES, YES, display_name, provider_category,
+                      provider_category_of)
 from place_search import format_results, resolve_provider_place, run_search
 from texts import TEXTS, language_for
 
@@ -92,13 +92,10 @@ async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, loca
         await reply(u, T["unknown_place"])
         return
 
-    provider_cat = SEARCH_TO_PROVIDER_CATEGORY.get(category or "")
+    provider_cat = provider_category_of(category)
     c.user_data["last_cat"] = provider_cat
     c.user_data["last_coords"] = coords
-    if not category:
-        title = need
-    else:
-        title = SEARCH_CATEGORY_DE.get(category, category) if lang == "de" else category
+    title = display_name(category, lang) if category else need
 
     if status == "ok" and not results:
         # Nothing on the map – offer the providers' offers instead ("JA" / "YES").
@@ -118,7 +115,7 @@ async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, loca
             c.user_data["offer_yes"] = True
             hint = T["private_hint_1"] if n_private == 1 else T["private_hint"].format(n=n_private)
             text += "\n\n" + hint
-    await reply(u, f"{text}\n\n{T['always_open']}")
+    await reply(u, text)
 
 
 async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: str):
@@ -133,7 +130,7 @@ async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: 
     # "JA" / "YES" after a search -> show private offers (and verified ones)
     if ud.pop("offer_yes", False) and low in YES:
         cat = ud.get("last_cat")
-        cats = [cat] if cat else list(PROVIDER_CATEGORY_WORDS)
+        cats = [cat] if cat else PROVIDER_CATEGORIES
         near = ud.get("last_coords")
         verified = offers.live_offers(cats, T, verified=True, near=near)
         private = offers.live_offers(cats, T, verified=False, near=near)
@@ -142,7 +139,7 @@ async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: 
             parts.append(f"{T['verified_now']}\n{verified}")
         if private:
             parts.append(f"{T['private_header']}\n\n{private}")
-        await reply(u, "\n\n".join(parts or [T["no_offers"]]) + f"\n\n{T['always_open']}")
+        await reply(u, "\n\n".join(parts or [T["no_offers"]]))
         return
 
     # We asked "where are you?" -> this message is the PLZ / address
