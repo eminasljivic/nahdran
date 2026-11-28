@@ -18,3 +18,7 @@ venv/
 
 # Logs (e.g. unknown_requests.log)
 *.log
+
+# DB
+/offers/nahdran.db
+/telegram-bot/nahdran.db

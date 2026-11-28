@@ -159,6 +159,7 @@ def prepare_results(elements, lat, lon):
             "hours": t.get("opening_hours"),
             "distance": distance_km(lat, lon, e_lat, e_lon),
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
+            "osm": f"{e['type']}/{e['id']}",  # e.g. "node/123" – links the place to a verified charity
         })
     return sorted(results, key=lambda x: x["distance"])
 
