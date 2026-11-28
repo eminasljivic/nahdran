@@ -1,7 +1,7 @@
 """Everything the bot says, per language.
 
 The language comes from Telegram (the user's app language, which by default follows the phone).
-German for "de…", English for everything else. To add a language, copy the "en" block,
+English for "en…", German for everything else (and when Telegram sends no language). To add a language, copy the "en" block,
 translate it and extend language_for().
 """
 
@@ -20,11 +20,13 @@ TEXTS = {
         # search results
         "near_you": "in deiner Nähe",
         "near_place": "in der Nähe von {place}",
-        "results_title": "*{title}* {where}:\n",
         "nothing_found": "Leider habe ich {where} nichts zu „{title}“ gefunden.\n"
                          "Möchtest du private Helfer sehen? Antworte mit *JA*.",
-        "call_ahead": "Bitte vorher anrufen, ob noch Platz frei ist.",
         "unnamed": "Ohne Namen",
+        "open_now": "🟢 *jetzt geöffnet*",
+        "fee_free": "💶 kostenlos",
+        "wheelchair": "♿ rollstuhlgerecht",
+        "wheelchair_limited": "♿ teilweise rollstuhlgerecht",
         "map_busy": "⚠️ Der Kartendienst ist überlastet. Versuch es bitte gleich nochmal.",
         "search_failed": "⚠️ Die Suche hat nicht geklappt. Versuch es bitte gleich nochmal.",
         "verified_now": "*Jetzt frei (✅ verifiziert):*",
@@ -70,11 +72,22 @@ TEXTS = {
         # search results
         "near_you": "near you",
         "near_place": "near {place}",
-        "results_title": "*{title}* {where}:\n",
         "nothing_found": "Sorry, I couldn't find anything for “{title}” {where}.\n"
                          "Would you like to see private helpers? Reply *YES*.",
-        "call_ahead": "Please call ahead to check whether there is still space.",
         "unnamed": "Unnamed",
+        "open_now": "🟢 *open now*",
+        "fee_free": "💶 free",
+        "wheelchair": "♿ wheelchair accessible",
+        "wheelchair_limited": "♿ partly wheelchair accessible",
+        # OSM opening_hours words -> shown text (German ones: RESULT_TEXTS in scrape/filtering.py)
+        "hours_words": {
+            "mo": "Mon", "tu": "Tue", "we": "Wed", "th": "Thu", "fr": "Fri", "sa": "Sat", "su": "Sun",
+            "ph": "public holidays", "sh": "school holidays", "off": "closed", "closed": "closed",
+            "open": "open", "24/7": "24/7",
+            "sunrise": "sunrise", "sunset": "sunset",
+            "jan": "Jan", "feb": "Feb", "mar": "Mar", "apr": "Apr", "may": "May", "jun": "Jun",
+            "jul": "Jul", "aug": "Aug", "sep": "Sep", "oct": "Oct", "nov": "Nov", "dec": "Dec",
+        },
         "map_busy": "⚠️ The map service is busy. Please try again shortly.",
         "search_failed": "⚠️ The search failed. Please try again shortly.",
         "verified_now": "*Available now (✅ verified):*",
@@ -110,5 +123,5 @@ TEXTS = {
 
 
 def language_for(language_code: str | None) -> str:
-    """Telegram language code ("de", "de-AT", "en-US", …) -> key in TEXTS."""
-    return "de" if (language_code or "").lower().startswith("de") else "en"
+    """Telegram language code ("de", "de-AT", "en-US", …) -> key in TEXTS. German unless the app is English."""
+    return "en" if (language_code or "").lower().startswith("en") else "de"

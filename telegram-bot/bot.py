@@ -45,6 +45,7 @@ import offers  # noqa: E402
 from common.keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORIES, YES, display_name, provider_category,
                       provider_category_of)
 from place_search import format_results, resolve_provider_place, run_search
+from filtering import format_results
 from texts import TEXTS, language_for
 
 HERE = Path(__file__).resolve().parent
@@ -105,7 +106,7 @@ async def answer_search(u: Update, c: ContextTypes.DEFAULT_TYPE, need: str, loca
 
     # Verified charities linked to one of the map results: show their offers right there
     linked = offers.offers_at_osm([r.get("osm") for r in results[:3]], T)
-    text = format_results(results, title, where, T, linked) if status == "ok" else T[status]
+    text = format_results(results, T, linked) if status == "ok" else T[status]
     if provider_cat:
         verified = offers.live_offers([provider_cat], T, verified=True, near=coords, exclude_osm=set(linked))
         if verified:

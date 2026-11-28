@@ -12,25 +12,16 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scrape"))
 # Only the basic building blocks of the team's search are used, so changes there don't break the bot.
 import search  # noqa: E402
-from filtering import location_to_coordinates, search_terms  # noqa: E402
-from search import HEADERS, log_unknown, prepare_results, search_category, search_free_text  # noqa: E402
+from filtering import conduct_search, format_results, location_to_coordinates  # noqa: E402, F401 (bot.py imports format_results from here)
+from search import HEADERS  # noqa: E402
 
 # Errors that mean "map server busy / unreachable" (not a bug)
 MAP_BUSY = (requests.Timeout, requests.ConnectionError) + (
     (search.OverpassUnavailable,) if hasattr(search, "OverpassUnavailable") else ())
 BUSY_STATUS = {429, 502, 503, 504}
-FEW_RESULTS = 3  # with this many category hits or fewer, also run the free-text search
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root -> ../common
-from common.keywords import STOP_WORDS_EN, category_of  # noqa: E402
-
-
-def search_around(lat, lon, category, text):
-    """Radius search around coordinates, sorted by distance."""
-    elements = search_category(category, lat, lon) if category else []
-    if len(elements) <= FEW_RESULTS:
-        elements = elements + search_free_text(search_terms(text), lat, lon)  # duplicates removed below
-    return prepare_results(elements, lat, lon)
+from common.keywords import category_of  # noqa: E402
 
 
 def run_search(need: str, location, T):
@@ -40,19 +31,15 @@ def run_search(need: str, location, T):
     Returns (status, results, category, where, coords) with status one of
     "ok", "unknown_place", "map_busy", "search_failed".
     """
-    category = category_of(need)
-    text = " ".join(w for w in need.split() if w.lower() not in STOP_WORDS_EN)  # for the free-text search
+    category = category_of(need)  # German + English; None -> conduct_search tries the German keywords
     coords = None
     try:
-        if isinstance(location, tuple):
-            coords, where = location, T["near_you"]
-        else:
+        if isinstance(location, str):
             location = location.strip()
-            coords = location_to_coordinates(location)
-            if coords is None:
-                return "unknown_place", [], category, "", None
-            where = T["near_place"].format(place=location)
-        results = search_around(*coords, category, text)
+        results, category, coords = conduct_search(location, need, category)
+        if coords is None:
+            return "unknown_place", [], category, "", None
+        where = T["near_you"] if isinstance(location, tuple) else T["near_place"].format(place=location)
     except MAP_BUSY:
         return "map_busy", [], category, "", coords
     except requests.HTTPError as e:
@@ -64,30 +51,7 @@ def run_search(need: str, location, T):
         print("Search error:", repr(e))
         return "search_failed", [], category, "", coords
 
-    if not results:
-        log_unknown(str(location), need)
     return "ok", results, category, where, coords
-
-
-def format_results(results, title, where, T, linked_offers=None, count=3) -> str:
-    """linked_offers: {osm_ref: [offer lines]} of verified charities linked to these places."""
-    linked_offers = linked_offers or {}
-    lines = [T["results_title"].format(title=title, where=where)]
-    for i, r in enumerate(results[:count], 1):
-        name = T["unnamed"] if r["name"] == "Unnamed" else r["name"]
-        distance = f"  ({r['distance']:.1f} km)" if r["distance"] is not None else ""
-        lines.append(f"*{i}. {name}*{distance}")
-        if r["address"]:
-            lines.append(f"📍 {r['address']}")
-        if r["hours"]:
-            lines.append(f"🕖 {r['hours']}")
-        if r["phone"]:
-            lines.append(f"📞 {r['phone']}")
-        for offer in linked_offers.get(r.get("osm"), []):
-            lines.append(f"*{offer}*")
-        lines.append(f"🗺️ {r['maps']}\n")
-    lines.append(T["call_ahead"])
-    return "\n".join(lines)
 
 
 # ---------- provider locations ----------

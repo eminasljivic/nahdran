@@ -1,0 +1,149 @@
+# All search categories – the one list used by the map search (scrape/search.py) and the bots
+# (common/keywords.py). Edit only here.
+#
+#   de:       German display name
+#   provider: provider category for offers (bed, food, clothes, hygiene, medical), if any
+#   keywords: what people write, German + English. Matched as whole words with common endings
+#             ("bett" also matches "betten"), so German compounds need their own entry
+#             ("suchtberatung" doesn't match "sucht" or "beratung").
+#   tags:     OpenStreetMap tags where such places are mapped
+#
+# On a tie the category listed first wins – that's why Laundry comes before Clothing/Showers,
+# Dentist/Hospital before Doctor and Job centre before Counselling.
+# Quote words YAML would read as true/false: 'yes', 'no', 'on', 'off'.
+
+Food:
+  de: Essen
+  provider: food
+  keywords: [essen, hunger, hungrig, tafel, suppenküche, suppe, lebensmittel, mahlzeit, foodsharing,
+             fairteiler, essensausgabe, frühstück, mittagessen, abendessen, brot, food, hungry, eat,
+             meal, soup, breakfast, lunch, dinner]
+  tags:
+    - '["social_facility"="food_bank"]'
+    - '["social_facility"="soup_kitchen"]'
+    - '["amenity"="food_sharing"]'
+
+Place to sleep:
+  de: Schlafplatz
+  provider: bed
+  keywords: [schlafen, schlafplatz, schlafstelle, übernachtung, übernachten, notunterkunft,
+             notschlafstelle, nachtcafé, kältehilfe, pennen, bett, obdach, wohnungslos, obdachlos,
+             unterkunft, betten, schlafplätze, sleep, bed, beds, shelter, homeless, overnight]
+  tags:
+    - '["social_facility"="shelter"]'
+
+Laundry:
+  de: Waschsalon
+  keywords: [waschsalon, waschmaschine, wäscherei, wäsche waschen, kleidung waschen, kleider waschen,
+             trockner, laundry, laundromat, washing machine, wash clothes]
+  tags:
+    - '["shop"="laundry"]'
+    - '["amenity"="washing_machine"]'
+
+Clothing:
+  de: Kleidung
+  provider: clothes
+  keywords: [kleidung, kleider, jacke, mantel, schuhe, hose, pullover, socken, unterwäsche, handschuhe,
+             mütze, kleiderkammer, schlafsack, isomatte, decke, stiefel, schal, boxershorts, brillen,
+             spenden, jacken, clothes, clothing, jacket, coat, shoes, sleeping bag, blanket]
+  tags:
+    - '["social_facility"="clothing_bank"]'
+    - '["amenity"="give_box"]'
+
+Showers:
+  de: Duschen
+  provider: hygiene
+  keywords: [dusche, duschen, duschmöglichkeit, waschen, hygiene, körperpflege, seife, rasieren, shower,
+             showers, wash]
+  tags:
+    - '["amenity"="shower"]'
+
+Toilets:
+  de: Toiletten
+  keywords: [toilette, klo, wc, pinkeln, toilet, toilets, restroom, bathroom]
+  tags:
+    - '["amenity"="toilets"]'
+
+Drinking water:
+  de: Trinkwasser
+  keywords: [wasser, trinkwasser, trinkbrunnen, wasserspender, durst, trinken, wasserhahn, water,
+             thirsty, drink]
+  tags:
+    - '["amenity"="drinking_water"]'
+
+Vet:
+  de: Tierarzt
+  keywords: [tierarzt, tierärztin, tierklinik, hund, katze, haustier, vet, dog, cat, pet]
+  tags:
+    - '["amenity"="veterinary"]'
+
+Dentist:
+  de: Zahnarzt
+  provider: medical
+  keywords: [zahnarzt, zahnärztin, zahnschmerzen, zahn, zähne, dentist, tooth, teeth, toothache]
+  tags:
+    - '["amenity"="dentist"]'
+    - '["healthcare"="dentist"]'
+
+Hospital:
+  de: Krankenhaus
+  provider: medical
+  keywords: [krankenhaus, notaufnahme, notarzt, krankenwagen, rettungswagen, hospital, emergency room,
+             ambulance]
+  tags:
+    - '["amenity"="hospital"]'
+    - '["healthcare"="hospital"]'
+
+Doctor:
+  de: Arzt
+  provider: medical
+  keywords: [arzt, ärztin, hausarzt, krank, medizin, verletzt, wunde, schmerzen, fieber, husten,
+             erkältung, grippe, praxis, doctor, sick, ill, injured, hurt, pain, medical]
+  tags:
+    - '["amenity"="doctors"]'
+    - '["amenity"="clinic"]'
+    - '["healthcare"="doctor"]'
+
+Pharmacy:
+  de: Apotheke
+  provider: medical
+  keywords: [apotheke, medikament, tabletten, schmerzmittel, rezept, salbe, pflaster, pharmacy,
+             medicine, medication, pills]
+  tags:
+    - '["amenity"="pharmacy"]'
+
+'Job centre/Social office':
+  de: Jobcenter/Amt
+  keywords: [jobcenter, arbeitsamt, arbeitsagentur, arbeitslos, bürgergeld, sozialamt, sozialhilfe,
+             grundsicherung, job centre, job center, jobcentre, benefits, welfare, unemployed,
+             social office]
+  tags:
+    - '["office"="employment_agency"]'
+    - '["office"="government"]["government"="social_services"]'
+    - '["office"="government"]["government"="social_security"]'
+
+Counselling:
+  de: Beratung
+  keywords: [beratung, hilfe, sozialberatung, sozialarbeit, streetwork, anlaufstelle, rechtsberatung,
+             anwalt, recht, schulden, schuldnerberatung, psychisch, depression, krise, sucht,
+             suchtberatung, drogen, drogenberatung, alkohol, asyl, flüchtling, ausweis, papiere, advice,
+             counselling, counseling, lawyer, legal, debt, addiction]
+  tags:
+    - '["social_facility"="outreach"]'
+    - '["healthcare"="counselling"]'
+    - '["office"="lawyer"]'
+
+'Internet/Power':
+  de: Internet/Strom
+  keywords: [wlan, internet, handy laden, aufladen, akku, ladekabel, strom, steckdose, computer, wifi,
+             charge, charging, power, socket]
+  tags:
+    - '["amenity"="library"]'
+    - '["internet_access"="wlan"]["internet_access:fee"="no"]'
+
+'Police/Emergency':
+  de: Polizei/Notfall
+  keywords: [polizei, gewalt, bedroht, angegriffen, belästigt, überfall, bestohlen, diebstahl, geklaut,
+             angst, notfall, police, violence, threatened, danger, emergency]
+  tags:
+    - '["amenity"="police"]'

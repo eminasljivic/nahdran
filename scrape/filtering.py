@@ -3,18 +3,7 @@ import sys
 
 import requests
 
-from search import (
-    HEADERS, STOP_WORDS,
-    detect_category, search_category, search_free_text,
-    prepare_results, log_unknown,
-)
-
-
-def search_terms(text):
-    """For the general search: keep only meaningful words."""
-    words = re.findall(r"[a-zäöüßéè]+", text.lower())
-    return [w for w in words if w not in STOP_WORDS and len(w) > 2]
-
+from search import HEADERS, detect_category, log_unknown, prepare_results, search_category
 
 _coordinates_cache = {}
 
@@ -47,46 +36,115 @@ def location_to_coordinates(location):
     return coords
 
 
-def as_whatsapp_text(results, title, location, count=3):
-    if not results:
-        return (f"Sorry, I couldn't find anything for '{title}' near {location}.\n"
-                "Would you like to see private helpers? Reply with *YES*.")
-    lines = [f"*{title}* near {location}:\n"]
+def conduct_search(location, text, category=None):
+    if category is None:
+        category = detect_category(text)
+    coords = location if isinstance(location, tuple) else location_to_coordinates(location)
+    if coords is None:
+        return [], category, None
 
-    for i, e in enumerate(results[:count], 1):
-        lines.append(f"*{i}. {e['name']}*  ({e['distance']:.1f} km)")
-        if e["address"]:
-            lines.append(f"📍 {e['address']}")
-        if e["hours"]:
-            lines.append(f"🕖 {e['hours']}")
-        if e["phone"]:
-            lines.append(f"📞 {e['phone']}")
-        lines.append(f"🗺️ {e['maps']}\n")
-    lines.append("Please call ahead to check whether there is still space.")
-    return "\n".join(lines)
+    elements = search_category(category, *coords) if category else []
+    results = prepare_results(elements, *coords)  # open now first, then by distance
+    if not results:
+        log_unknown(str(location), text)
+    return results, category, coords
+
+
+# German default texts (the command line uses these). The Telegram bot passes its own texts
+# from telegram-bot/texts.py (German, or English for English phones); missing keys fall back to these.
+RESULT_TEXTS = {
+    "near_place": "in der Nähe von {place}",
+    "nothing_found": "Leider habe ich {where} nichts zu „{title}“ gefunden.\n"
+                     "Möchtest du private Helfer sehen? Antworte mit *JA*.",
+    "unknown_postcode": "Die PLZ {place} kenne ich leider nicht.",
+    "unknown_address": "Die Adresse „{place}“ habe ich leider nicht gefunden.",
+    "unnamed": "Ohne Namen",
+    "open_now": "🟢 *jetzt geöffnet*",
+    "fee_free": "💶 kostenlos",
+    "wheelchair": "♿ rollstuhlgerecht",
+    "wheelchair_limited": "♿ teilweise rollstuhlgerecht",
+    # OSM opening_hours words -> shown text (see readable_hours)
+    "hours_words": {
+        "mo": "Mo", "tu": "Di", "we": "Mi", "th": "Do", "fr": "Fr", "sa": "Sa", "su": "So",
+        "ph": "Feiertage", "sh": "Schulferien", "off": "geschlossen", "closed": "geschlossen",
+        "open": "geöffnet", "24/7": "rund um die Uhr",
+        "sunrise": "Sonnenaufgang", "sunset": "Sonnenuntergang",
+        "jan": "Jan", "feb": "Feb", "mar": "Mär", "apr": "Apr", "may": "Mai", "jun": "Jun",
+        "jul": "Jul", "aug": "Aug", "sep": "Sep", "oct": "Okt", "nov": "Nov", "dec": "Dez",
+    },
+}
+INFO_MAX = 150  # longer descriptions are cut off
+
+_HOURS_WORD = re.compile(r"24/7|\b[a-z]+\b", re.I)
+
+
+def readable_hours(value, words):
+    """'Th,Fr 09:30-14:00; PH off' -> 'Do, Fr 09:30-14:00 · Feiertage geschlossen' (with German words).
+
+    Only the OSM codes are translated; unknown words and "comments in quotes" stay as they are.
+    """
+    parts = re.split(r'("[^"]*")', value)            # odd parts are quoted comments
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            out.append(part.strip('"'))
+            continue
+        part = _HOURS_WORD.sub(lambda m: words.get(m.group().lower(), m.group()), part)
+        part = re.sub(r",(?=\S)", ", ", part)        # "Do,Fr" -> "Do, Fr"
+        part = re.sub(r"\s*(;|\|\|)\s*", " · ", part)  # rule separator
+        out.append(part)
+    return "".join(out).strip(" ·")
+
+
+def format_results(results, T=None, linked_offers=None, count=3) -> str:
+    """The first `count` results as a chat message (Markdown), with everything we know about each place.
+
+    T: texts (see RESULT_TEXTS).
+    linked_offers: {osm_ref: [offer lines]} of verified charities linked to these places (bot only).
+    """
+    T = {**RESULT_TEXTS, **(T or {})}
+    linked_offers = linked_offers or {}
+    lines = []
+    for i, r in enumerate(results[:count], 1):
+        name = T["unnamed"] if r["name"] == "Unnamed" else r["name"]
+        distance = f"  ({r['distance']:.1f} km)" if r["distance"] is not None else ""
+        lines.append(f"*{i}. {name}*{distance}")
+        if r.get("operator"):
+            lines.append(f"🏢 {r['operator']}")
+        if r["address"]:
+            lines.append(f"📍 {r['address']}")
+        if r["hours"]:
+            hours = readable_hours(r["hours"], T["hours_words"])
+            lines.append(f"🕖 {hours}" + (f"  {T['open_now']}" if r.get("open_now") else ""))
+        if r["phone"]:
+            lines.append(f"📞 {r['phone']}")
+        if r.get("website"):
+            lines.append(f"🌐 {r['website']}")
+        if r.get("fee") == "no":
+            lines.append(T["fee_free"])
+        if r.get("wheelchair") == "yes":
+            lines.append(T["wheelchair"])
+        elif r.get("wheelchair") == "limited":
+            lines.append(T["wheelchair_limited"])
+        if r.get("info"):
+            info = r["info"] if len(r["info"]) <= INFO_MAX else r["info"][:INFO_MAX - 3] + "..."
+            lines.append(f"ℹ️ {info}")
+        for offer in linked_offers.get(r.get("osm"), []):
+            lines.append(f"*{offer}*")
+        lines.append(f"🗺️ {r['maps']}\n")
+    return "\n".join(lines).rstrip()
 
 
 def search(location, text):
     """location: 5-digit postcode (e.g. "10115") or address (e.g. "Alexanderplatz, Berlin")."""
-    coords = location_to_coordinates(location)
+    results, category, coords = conduct_search(location, text)
     if coords is None:
-        if is_postcode(location):
-            return f"Sorry, I don't know the postcode {location}."
-        return f"Sorry, I couldn't find the address '{location}'."
-    lat, lon = coords
-
-    category = detect_category(text)
-    elements = search_category(category, lat, lon) if category else []
-    title = category or text
-
-    # Known category without hits OR unknown term -> general search
-    if not elements:
-        elements = search_free_text(search_terms(text), lat, lon)
-
-    results = prepare_results(elements, lat, lon)
+        key = "unknown_postcode" if is_postcode(location) else "unknown_address"
+        return RESULT_TEXTS[key].format(place=location)
     if not results:
-        log_unknown(location, text)
-    return as_whatsapp_text(results, title, location)
+        where = RESULT_TEXTS["near_place"].format(place=location)
+        return RESULT_TEXTS["nothing_found"].format(title=category or text, where=where)
+    return format_results(results)
 
 
 if __name__ == "__main__":
