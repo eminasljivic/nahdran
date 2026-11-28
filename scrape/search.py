@@ -13,9 +13,11 @@ Usage:  python filtering.py 10115 "ich brauche eine dusche"
         python filtering.py 10115 schuldnerberatung
 """
 
+import logging
 import math
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +25,7 @@ import requests
 
 HEADERS = {"User-Agent": "hilfe-prototyp/0.1"}
 LOG_FILE = "unknown_requests.log"
+log = logging.getLogger("nahdran.search")
 
 # All words (category keywords, OSM tags, stop words) live in common/keywords.py, shared with the bots.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root
@@ -40,14 +43,27 @@ def detect_category(text):
 def overpass(filters, lat, lon, radius_m):
     parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
     query = f"[out:json][timeout:25];({parts});out center tags;"
-    r = requests.post("https://overpass-api.de/api/interpreter",
-                      data={"data": query}, headers=HEADERS, timeout=120)
+    log.info("Overpass: sending %d filters, radius %d m, around (%.4f, %.4f)", len(filters), radius_m, lat, lon)
+    log.debug("Overpass query: %s", query)
+    t0 = time.perf_counter()
+    try:
+        r = requests.post("https://overpass-api.de/api/interpreter",
+                          data={"data": query}, headers=HEADERS, timeout=120)
+    except Exception as e:
+        log.warning("Overpass: request failed after %.2fs: %r", time.perf_counter() - t0, e)
+        raise
+    t_http = time.perf_counter() - t0
+    log.info("Overpass: HTTP %s after %.2fs, %d bytes", r.status_code, t_http, len(r.content))
     r.raise_for_status()
-    return r.json()["elements"]
+    elements = r.json()["elements"]
+    log.info("Overpass: %d elements (parsed in %.2fs, total %.2fs)",
+             len(elements), time.perf_counter() - t0 - t_http, time.perf_counter() - t0)
+    return elements
 
 
 def search_category(category, lat, lon, radius_m=5000):
     """Step 3a: targeted search using the category's tags."""
+    log.info("Category search: %r", category)
     return overpass(CATEGORIES[category]["tags"], lat, lon, radius_m)
 
 
@@ -59,6 +75,9 @@ def search_free_text(words, lat, lon, radius_m=5000):
         w = re.escape(w)
         filters.append(f'["name"~"{w}",i]')
         filters.append(f'["description"~"{w}",i]')
+    log.info("Free-text search: words=%r (%d regex filters – these are slow on Overpass)", words, len(filters))
+    if not filters:
+        log.info("Free-text search: no words left, skipped")
     return overpass(filters, lat, lon, radius_m) if filters else []
 
 
@@ -90,6 +109,7 @@ def prepare_results(elements, lat, lon):
             "maps": f"https://www.openstreetmap.org/?mlat={e_lat}&mlon={e_lon}#map=18/{e_lat}/{e_lon}",
             "osm": f"{e['type']}/{e['id']}",  # e.g. "node/123" – links the place to a verified charity
         })
+    log.info("prepare_results: %d elements -> %d unique places", len(elements), len(results))
     return sorted(results, key=lambda x: x["distance"])
 
 

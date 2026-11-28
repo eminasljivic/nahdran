@@ -9,6 +9,7 @@ Two kinds of providers:
 
 Every provider has one location (lat, lon); their offers are at that location.
 """
+import json
 import math
 import re
 import sqlite3
@@ -21,6 +22,7 @@ MAX_AGE_H = 12  # offers older than this are not shown
 PROVIDER_COLUMNS = {
     "user_id": "INTEGER PRIMARY KEY", "name": "TEXT", "username": "TEXT", "verified": "INTEGER",
     "last_cat": "TEXT", "lat": "REAL", "lon": "REAL", "osm": "TEXT", "place": "TEXT",
+    "info": "TEXT",  # JSON from OpenStreetMap: address, hours, phone, website, maps (verified charities)
 }
 
 
@@ -83,7 +85,7 @@ def register_provider(user_id: int, name: str, username: str | None, verified: b
         old = con.execute("SELECT verified FROM providers WHERE user_id = ?", (user_id,)).fetchone()
         if old and old["verified"] != int(verified):
             con.execute("DELETE FROM provider_offers WHERE user_id = ?", (user_id,))
-            con.execute("UPDATE providers SET lat = NULL, lon = NULL, osm = NULL, place = NULL"
+            con.execute("UPDATE providers SET lat = NULL, lon = NULL, osm = NULL, place = NULL, info = NULL"
                         " WHERE user_id = ?", (user_id,))
         con.execute(
             "INSERT INTO providers (user_id, name, username, verified) VALUES (?, ?, ?, ?)"
@@ -96,8 +98,23 @@ def register_provider(user_id: int, name: str, username: str | None, verified: b
 def set_location(user_id: int, lat: float, lon: float, osm: str | None, place: str | None):
     """osm: "node/123" / "way/45" / "relation/6" if linked to OpenStreetMap, else None."""
     with connect() as con:
-        con.execute("UPDATE providers SET lat = ?, lon = ?, osm = ?, place = ? WHERE user_id = ?",
+        con.execute("UPDATE providers SET lat = ?, lon = ?, osm = ?, place = ?, info = NULL WHERE user_id = ?",
                     (lat, lon, osm, place, user_id))
+
+
+def set_osm_info(user_id: int, osm: str | None, info: dict):
+    """Store the OpenStreetMap details of a provider. osm: the matched OSM entry (links the charity
+    to map search results), or None to keep the current one."""
+    with connect() as con:
+        con.execute("UPDATE providers SET osm = COALESCE(?, osm), info = ? WHERE user_id = ?",
+                    (osm, json.dumps(info, ensure_ascii=False), user_id))
+
+
+def providers_without_info():
+    """Verified charities with a location but no OpenStreetMap details yet."""
+    with connect() as con:
+        return con.execute("SELECT * FROM providers WHERE verified = 1 AND lat IS NOT NULL"
+                           " AND info IS NULL").fetchall()
 
 
 def set_last_category(user_id: int, category: str):
@@ -134,7 +151,23 @@ def format_offer(row, T, km: float | None = None) -> str:
     if km is not None:
         who += f" ({km:.1f} km)"
     icon = "✅" if row["verified"] else "👤"
-    return f"{icon} {who} – {_what(row['amount'], row['note'], T)} ({ago(row['updated'], T)})"
+    line = f"{icon} {who} – {_what(row['amount'], row['note'], T)} ({ago(row['updated'], T)})"
+    return line + details(row) if row["verified"] else line
+
+
+def details(row) -> str:
+    """Address, opening hours, phone, website and map link of a verified charity ('' if unknown)."""
+    info = json.loads(row["info"]) if row["info"] else {}
+    address = info.get("address") or row["place"]
+    maps = info.get("maps") or (
+        f"https://www.openstreetmap.org/?mlat={row['lat']}&mlon={row['lon']}#map=18/{row['lat']}/{row['lon']}"
+        if row["lat"] is not None else None)
+    lines = [f"📍 {address}" if address else None,
+             f"🕖 {info['hours']}" if info.get("hours") else None,
+             f"📞 {info['phone']}" if info.get("phone") else None,
+             f"🌐 {info['website']}" if info.get("website") else None,
+             f"🗺️ {maps}" if maps else None]
+    return "".join(f"\n{line}" for line in lines if line)
 
 
 def save_offer(user_id: int, category: str, text: str, username: str | None, T) -> str:
@@ -186,7 +219,8 @@ def live_offers(categories, T, verified: bool, near=None, exclude_osm=()) -> str
                 lines.append((km is None, km or 0, format_offer(r, T, km)))
             if near:
                 lines.sort(key=lambda x: x[:2])
-            blocks.append(T["cats"][category] + "\n" + "\n".join(line for *_, line in lines))
+            sep = "\n\n" if verified else "\n"  # verified entries have several lines each
+            blocks.append(T["cats"][category] + "\n" + sep.join(line for *_, line in lines))
     return "\n\n".join(blocks)
 
 

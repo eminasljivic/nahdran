@@ -1,5 +1,7 @@
+import logging
 import re
 import sys
+import time
 
 import requests
 
@@ -16,6 +18,7 @@ def search_terms(text):
     return [w for w in words if w not in STOP_WORDS and len(w) > 2]
 
 
+log = logging.getLogger("nahdran.geocode")
 _coordinates_cache = {}
 
 
@@ -28,6 +31,7 @@ def location_to_coordinates(location):
     """Postcode or address -> (lat, lon) via Nominatim, or None."""
     location = location.strip()
     if location in _coordinates_cache:
+        log.info("Geocode %r: cache hit -> %s", location, _coordinates_cache[location])
         return _coordinates_cache[location]
 
     params = {"countrycodes": "de", "format": "json", "limit": 1}
@@ -36,6 +40,8 @@ def location_to_coordinates(location):
     else:
         params["q"] = location
 
+    t0 = time.perf_counter()
+    log.info("Geocode %r: asking Nominatim", location)
     r = requests.get(
         "https://nominatim.openstreetmap.org/search",
         params=params, headers=HEADERS, timeout=10,
@@ -43,6 +49,7 @@ def location_to_coordinates(location):
     r.raise_for_status()
     data = r.json()
     coords = (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
+    log.info("Geocode %r: HTTP %s after %.2fs -> %s", location, r.status_code, time.perf_counter() - t0, coords)
     _coordinates_cache[location] = coords
     return coords
 
