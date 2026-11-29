@@ -5,6 +5,7 @@ import time
 
 import requests
 
+import osm_cache
 from search import HEADERS, detect_category, log_unknown, prepare_results, search_category
 
 log = logging.getLogger("nahdran.geocode")
@@ -43,6 +44,33 @@ def location_to_coordinates(location):
     return coords
 
 
+OSM_CACHE_TTL = 24 * 3600  # seconds; OSM places rarely change
+
+
+def cached_category_search(category, coords):
+    """search_category with a persistent cache of the raw OSM elements.
+
+    Key: category (not the free text) + coordinates rounded to ~100 m, so different wordings
+    and nearby users share an entry. If Overpass is down, an expired entry is used instead.
+    """
+    lat, lon = coords
+    key = f"overpass:{category}:{lat:.3f},{lon:.3f}"
+    elements = osm_cache.get(key)
+    if elements is not osm_cache.MISS:
+        log.info("OSM cache hit %s (%d elements)", key, len(elements))
+        return elements
+    try:
+        elements = search_category(category, lat, lon)
+    except requests.RequestException:
+        elements = osm_cache.get(key, allow_stale=True)
+        if elements is osm_cache.MISS:
+            raise
+        log.warning("Overpass unavailable, using stale cache entry %s", key)
+        return elements
+    osm_cache.put(key, elements, OSM_CACHE_TTL)
+    return elements
+
+
 def conduct_search(location, text, category=None):
     if category is None:
         category = detect_category(text)
@@ -50,8 +78,8 @@ def conduct_search(location, text, category=None):
     if coords is None:
         return [], category, None
 
-    elements = search_category(category, *coords) if category else []
-    results = prepare_results(elements, *coords)  # open now first, then by distance
+    elements = cached_category_search(category, coords) if category else []
+    results = prepare_results(elements, *coords)  # open_now + distance always fresh; open first, then by distance
     if not results:
         log_unknown(str(location), text)
     return results, category, coords

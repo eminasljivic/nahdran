@@ -22,3 +22,4 @@ venv/
 # DB
 /offers/nahdran.db
 /telegram-bot/nahdran.db
+/scrape/osm_cache.db*
