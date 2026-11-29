@@ -133,7 +133,7 @@ def conduct_search(location, text, category=None):
     if coords is None:
         return [], category, None
 
-    elements = cached_category_search(category, *coords) if category else []
+    elements = cached_category_search(category, coords) if category else []
     # "kostenlos", "rollstuhlgerecht", ... in the message -> only matching places (filters.yaml).
     # Filtered before prepare_results, so "everything filtered out" counts as nothing found.
     elements = apply_filters(elements, text)
