@@ -10,7 +10,7 @@ TEXTS = {
         "cats": {"bed": "🛏 Schlafplätze", "food": "🍲 Essen", "clothes": "👕 Kleidung",
                  "hygiene": "🚿 Hygiene", "medical": "🩺 Medizin", "other": "📦 Sonstiges"},
         # people looking for help
-        "welcome": "🤝 NahDran – Hilfe in München\n\n"
+        "welcome": "🤝 NahDran – Hilfe in Deutschland\n\n"
                    "Schreib einfach, was du suchst.\n\n"
                    "Notfall: 112",
         "ask_location": "📍 Wo bist du gerade? (PLZ, Adresse oder Standort)",
@@ -61,7 +61,7 @@ TEXTS = {
         "cats": {"bed": "🛏 Beds", "food": "🍲 Food", "clothes": "👕 Clothes",
                  "hygiene": "🚿 Showers & hygiene", "medical": "🩺 Medical", "other": "📦 Other"},
         # people looking for help
-        "welcome": "🤝 NahDran – help in Munich\n\n"
+        "welcome": "🤝 NahDran – help in Germany\n\n"
                    "Just write what you need.\n\n"
                    "Emergency: 112",
         "ask_location": "📍 Where are you right now? (postcode, address or location)",

@@ -31,34 +31,8 @@ LOG_FILE = "unknown_requests.log"
 RADIUS_M = 5000  # search radius around the person – the bot shows provider offers in the same radius
 log = logging.getLogger("nahdran.search")
 
-FILTER_RULES = {
-    "wheelchair": {"yes", "limited"},              # wheelchair accessible
-    "fee": {"no"},                                 # free of charge
-    "access": {"yes", "permissive", "customers"},  # open to everyone / customers
-}
-STRICT_FILTERS = False
-
-
-def passes_filters(tags):
-    """True if the place doesn't contradict any of the FILTER_RULES."""
-    for key, allowed in FILTER_RULES.items():
-        value = tags.get(key)
-        if value is None:
-            if STRICT_FILTERS:
-                return False
-            continue
-        if value.strip().lower() not in allowed:
-            return False
-    return True
-
-
-
-# German filler words that don't help in the general search
-STOP_WORDS = {"ich", "brauche", "suche", "eine", "einen", "ein", "bitte", "wo",
-                "gibt", "es", "kostenlos", "kostenlose", "kostenlosen", "hilfe", "mit",
-                "für", "in", "der", "die", "das", "nähe", "mir", "mein", "meine", "und",
-                "kann", "zum", "zur", "wer", "hat", "kostenloses",
-                "ist", "sind", "habe", "keine", "kein", "heute", "nacht"}
+# Filters (wheelchair accessible, free, ...) are in filters.yaml / filters.py and applied in
+# filtering.conduct_search, because they depend on what the user wrote.
 
 
 def detect_category(text):
@@ -75,22 +49,44 @@ OVERPASS_SERVERS = [
 ]
 
 
+class OverpassUnavailable(Exception):
+    """All Overpass servers failed or were too slow - the bot tells the user "map busy, try again"."""
+
+
+SERVER_TIMEOUT = 35  # s per server: the query itself may run 25 s ([timeout:25]) + time to send the answer
+TOTAL_TIMEOUT = 60   # s for all servers together - after that the user gets "map busy" instead of waiting
+_preferred = [0]     # index of the server that answered last time - tried first next time
+
+
 def overpass(filters, lat, lon, radius_m):
     parts = "".join(f"nwr{f}(around:{radius_m},{lat},{lon});" for f in filters)
     query = f"[out:json][timeout:25];({parts});out center tags;"
 
+    order = [_preferred[0]] + [i for i in range(len(OVERPASS_SERVERS)) if i != _preferred[0]]
+    start = time.perf_counter()
     last_error = None
-    for url in OVERPASS_SERVERS:
+    for i in order:
+        url = OVERPASS_SERVERS[i]
+        remaining = TOTAL_TIMEOUT - (time.perf_counter() - start)
+        if remaining < 5:
+            log.warning("Overpass: no time left for %s", url)
+            break
+        t0 = time.perf_counter()
         try:
-            r = requests.post(url, data={"data": query}, headers=HEADERS, timeout=120)
+            r = requests.post(url, data={"data": query}, headers=HEADERS, timeout=min(SERVER_TIMEOUT, remaining))
             r.raise_for_status()
-            elements = r.json()["elements"]
-            # Filter right here, so that a category search whose hits are all filtered out
-            # counts as "nothing found" and the free-text search still runs.
-            return [e for e in elements if passes_filters(e.get("tags", {}))]
-        except requests.RequestException as e:
+            data = r.json()
+            # Overpass answers HTTP 200 with a "remark" when the query ran out of time - that's a failure,
+            # not "nothing there", so try the next server
+            if "runtime error" in data.get("remark", ""):
+                raise requests.RequestException(f"Overpass runtime error: {data['remark'][:120]}")
+            log.info("Overpass %s: %d elements in %.1fs", url, len(data["elements"]), time.perf_counter() - t0)
+            _preferred[0] = i
+            return data["elements"]
+        except (requests.RequestException, ValueError) as e:  # ValueError: answer wasn't JSON
+            log.warning("Overpass %s failed after %.1fs: %r", url, time.perf_counter() - t0, e)
             last_error = e   # this server failed -> try the next one
-    raise last_error
+    raise OverpassUnavailable(f"no Overpass server answered within {TOTAL_TIMEOUT}s (last error: {last_error!r})")
 
 
 def search_category(category, lat, lon, radius_m=RADIUS_M):
