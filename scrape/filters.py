@@ -23,6 +23,12 @@ for _name, _flt in FILTERS.items():
 _PATTERNS = {name: [word_pattern(w) for w in flt.get("words", [])] for name, flt in FILTERS.items()}
 
 
+def filter_spans(text: str) -> list[tuple[int, int]]:
+    """Where filter words are in the text: [(start, end), ...] (text compared lowercased)."""
+    text = text.lower()
+    return [m.span() for patterns in _PATTERNS.values() for p in patterns for m in p.finditer(text)]
+
+
 def requested_filters(text: str) -> list[str]:
     """Filters that apply to this message: the 'always' ones + the ones the user asked for.
 

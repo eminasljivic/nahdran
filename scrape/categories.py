@@ -23,13 +23,20 @@ for _name, _cat in CATEGORIES.items():
             raise ValueError(f"categories.yaml: {_name}/{_field} has {_bad!r} - put it in quotes, e.g. 'no'")
 
 
-def _pattern(word: str) -> re.Pattern:
-    """Whole word, allowing common endings ("bett" -> "betten"), so "bed" doesn't match "bedroht"."""
+def word_pattern(word: str) -> re.Pattern:
+    """Whole word, allowing common endings ("bett" -> "betten"), so "bed" doesn't match "bedroht".
+    Also used for the filter words in filters.py."""
     return re.compile(rf"\b{re.escape(word.lower())}(e|en|er|es|n|s)?\b")
 
 
 # Compiled once at start-up instead of for every message
-_PATTERNS = {name: [_pattern(w) for w in cat["keywords"]] for name, cat in CATEGORIES.items()}
+_PATTERNS = {name: [word_pattern(w) for w in cat["keywords"]] for name, cat in CATEGORIES.items()}
+
+
+def keyword_spans(text: str) -> list[tuple[int, int]]:
+    """Where category keywords are in the text: [(start, end), ...] (text compared lowercased)."""
+    text = text.lower()
+    return [m.span() for patterns in _PATTERNS.values() for p in patterns for m in p.finditer(text)]
 
 
 def category_of(text: str) -> str | None:

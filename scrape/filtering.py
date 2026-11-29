@@ -5,7 +5,9 @@ import time
 
 import requests
 
-from search import HEADERS, detect_category, log_unknown, prepare_results, search_category
+from categories import CATEGORIES, keyword_spans
+from filters import apply_filters, filter_spans
+from search import HEADERS, OverpassUnavailable, detect_category, log_unknown, prepare_results, search_category
 
 log = logging.getLogger("nahdran.geocode")
 _coordinates_cache = {}
@@ -14,6 +16,58 @@ _coordinates_cache = {}
 def is_postcode(location):
     """True if the input is a 5-digit German postcode (PLZ)."""
     return re.fullmatch(r"\d{5}", location.strip()) is not None
+
+
+# Words around a request that belong neither to the place nor to a category ("ich brauche eine ...")
+FILLER_WORDS = {
+    "ich", "brauche", "suche", "such", "möchte", "will", "hätte", "gern", "gerne", "bitte", "dringend",
+    "eine", "einen", "einem", "ein", "der", "die", "das", "den", "dem", "für", "mich", "mir", "mein", "meine",
+    "meinen", "meinem", "meiner", "wo", "gibt", "es", "ist", "sind", "kann", "habe", "hab", "und", "oder", "mit",
+    "zum", "zur", "heute", "nacht", "jetzt", "in", "im", "bei", "beim", "am", "an", "auf", "nähe", "nahe", "von",
+    "vom", "um", "neben", "gegenüber",
+    "i", "need", "a", "an", "the", "some", "for", "me", "my", "looking", "want", "please", "where", "is",
+    "are", "can", "find", "get", "near", "nearby", "around", "at", "on", "and", "with", "tonight", "today", "now",
+}
+_TOKEN = re.compile(r"\S+")
+
+
+def split_location_need(text):
+    """
+    Words that are category keywords, filter words ("kostenlos") or filler words ("ich brauche eine")
+    are the request; the rest is the place. Works with the request at the end or at the start
+    ("Dusche in München", "Essen 80331"). Returns (location or None, need or None).
+    """
+    tokens = list(_TOKEN.finditer(text))
+    spans = keyword_spans(text) + filter_spans(text)
+
+    def is_need(tok):
+        word = tok.group().lower().strip(".,;:!?")
+        return word in FILLER_WORDS or any(s < tok.end() and e > tok.start() for s, e in spans)
+
+    flags = [is_need(t) for t in tokens]
+    if not any(f and t.group().lower().strip(".,;:!?") not in FILLER_WORDS for f, t in zip(flags, tokens)):
+        return None, None                         # no keyword at all -> can't tell what is the request
+    tail = len(tokens)
+    while tail > 0 and flags[tail - 1]:
+        tail -= 1
+    head = 0
+    while head < len(tokens) and flags[head]:
+        head += 1
+    if tail < len(tokens):                        # request at the end: "<place> <need>"
+        place, need = tokens[:tail], tokens[tail:]
+    else:                                         # request at the start: "<need> <place>"
+        place, need = tokens[head:], tokens[:head]
+    # filler words at the edges of the place ("in München") don't belong to it
+    while place and place[0].group().lower().strip(".,;:!?") in FILLER_WORDS:
+        place = place[1:]
+    while place and place[-1].group().lower().strip(".,;:!?") in FILLER_WORDS:
+        place = place[:-1]
+    # A request word inside the "place" ("ich suche ESSEN für meinen hund") -> it's all request, no place
+    if any(is_need(t) and t.group().lower().strip(".,;:!?") not in FILLER_WORDS for t in place):
+        return None, text
+    location = text[place[0].start():place[-1].end()].strip(" ,") if place else None
+    need_text = " ".join(t.group() for t in need) or None
+    return location, need_text
 
 
 def location_to_coordinates(location):
@@ -38,7 +92,8 @@ def location_to_coordinates(location):
     r.raise_for_status()
     data = r.json()
     coords = (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
-    log.info("Geocode %r: HTTP %s after %.2fs -> %s", location, r.status_code, time.perf_counter() - t0, coords)
+    log.info("Geocode %r: HTTP %s after %.2fs -> %s %s", location, r.status_code, time.perf_counter() - t0,
+             coords, data[0].get("display_name", "") if data else "(not found)")
     _coordinates_cache[location] = coords
     return coords
 
@@ -51,6 +106,9 @@ def conduct_search(location, text, category=None):
         return [], category, None
 
     elements = search_category(category, *coords) if category else []
+    # "kostenlos", "rollstuhlgerecht", ... in the message -> only matching places (filters.yaml).
+    # Filtered before prepare_results, so "everything filtered out" counts as nothing found.
+    elements = apply_filters(elements, text)
     results = prepare_results(elements, *coords)  # open now first, then by distance
     if not results:
         log_unknown(str(location), text)
@@ -61,6 +119,7 @@ def conduct_search(location, text, category=None):
 # from telegram-bot/texts.py (German, or English for English phones); missing keys fall back to these.
 RESULT_TEXTS = {
     "near_place": "in der Nähe von {place}",
+    "map_busy": "⚠️ Der Kartendienst ist überlastet. Versuch es bitte gleich nochmal.",
     "nothing_found": "Leider habe ich {where} nichts zu „{title}“ gefunden.\n"
                      "Möchtest du private Helfer sehen? Antworte mit *JA*.",
     "unknown_postcode": "Die PLZ {place} kenne ich leider nicht.",
@@ -144,17 +203,28 @@ def format_results(results, T=None, linked_offers=None, count=3) -> str:
 
 def search(location, text):
     """location: 5-digit postcode (e.g. "10115") or address (e.g. "Alexanderplatz, Berlin")."""
-    results, category, coords = conduct_search(location, text)
+    try:
+        results, category, coords = conduct_search(location, text)
+    except (OverpassUnavailable, requests.RequestException):
+        return RESULT_TEXTS["map_busy"]
     if coords is None:
         key = "unknown_postcode" if is_postcode(location) else "unknown_address"
         return RESULT_TEXTS[key].format(place=location)
     if not results:
         where = RESULT_TEXTS["near_place"].format(place=location)
-        return RESULT_TEXTS["nothing_found"].format(title=category or text, where=where)
+        title = CATEGORIES[category]["de"] if category else text
+        return RESULT_TEXTS["nothing_found"].format(title=title, where=where)
     return format_results(results)
 
 
 if __name__ == "__main__":
-    location = sys.argv[1] if len(sys.argv) > 1 else "10115"
-    text = " ".join(sys.argv[2:]) or "essen"
-    print(search(location, text))
+    # python3 filtering.py Albert-Schweitzer-Straße München bed
+    # python3 filtering.py kostenlose Dusche in der Nähe vom Marienplatz
+    # python3 filtering.py 80331 essen
+    words = " ".join(sys.argv[1:])
+    if not words:
+        sys.exit("Aufruf: python3 filtering.py <Ort> <was du suchst>   z. B. python3 filtering.py 10115 dusche")
+    location, need = split_location_need(words)
+    if not location or not need:          # can't tell -> old rule: first word = place, rest = request
+        location, _, need = words.partition(" ")
+    print(search(location, need or "essen"))

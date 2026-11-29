@@ -47,7 +47,7 @@ import offers  # noqa: E402
 from common.keywords import (CANCEL, GREETINGS, POST, PROVIDER_CATEGORIES, YES, display_name, provider_category,
                       provider_category_of)
 from place_search import RADIUS_KM, osm_details, resolve_provider_place, run_search  # also puts ../scrape on sys.path
-from filtering import format_results  # noqa: E402
+from filtering import format_results, location_to_coordinates, split_location_need  # noqa: E402
 from texts import TEXTS, language_for
 
 HERE = Path(__file__).resolve().parent
@@ -167,6 +167,14 @@ async def handle_seeker(u: Update, c: ContextTypes.DEFAULT_TYPE, msg: str, low: 
     rest = (msg[:plz.start()] + msg[plz.end():]).strip() if plz else ""
     if plz and re.search(r"[a-zA-ZäöüÄÖÜß]{3,}", rest):
         await answer_search(u, c, rest, plz.group())
+        return
+
+    # Need and place in one message ("Dusche am Marienplatz", "Albert-Schweitzer-Straße bed") –
+    # only if the place part is really found on the map, otherwise ask as usual
+    place, need = split_location_need(msg)
+    if place and need and await asyncio.to_thread(location_to_coordinates, place):
+        log.info("[%s] need %r + place %r in one message", u.effective_user.id, need, place)
+        await answer_search(u, c, need, place)
         return
 
     # A new need -> ask where they are
